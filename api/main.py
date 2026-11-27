@@ -10,13 +10,22 @@ from collections.abc import AsyncGenerator
 from pathlib import Path
 from typing import Any
 
-from api.schemas import (
-    AlertEvent,
-    BuildResponse,
-    LogEvent,
-    MeterEvent,
-    StageProgressEvent,
-)
+try:
+    from forgeai.api.schemas import (
+        AlertEvent,
+        BuildResponse,
+        LogEvent,
+        MeterEvent,
+        StageProgressEvent,
+    )
+except ImportError:
+    from api.schemas import (
+        AlertEvent,
+        BuildResponse,
+        LogEvent,
+        MeterEvent,
+        StageProgressEvent,
+    )
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from sse_starlette.sse import EventSourceResponse
@@ -24,6 +33,11 @@ from sse_starlette.sse import EventSourceResponse
 from forgeai.settings import get_settings
 
 app = FastAPI(title="ForgeAI API", version="0.1.0")
+
+
+@app.get("/api/health")
+async def health_check() -> dict[str, str]:
+    return {"status": "ok", "version": "0.1.0"}
 
 app.add_middleware(
     CORSMiddleware,
