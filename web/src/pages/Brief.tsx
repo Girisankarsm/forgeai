@@ -116,11 +116,11 @@ export default function Brief() {
           refines prompts with critic-optimizer iterations.
         </p>
 
-        <div className="border-2 border-ink p-4 bg-surface flex flex-col gap-2">
-          <span className="font-mono font-bold text-11 uppercase tracking-widest text-ink">
+        <div className="border-2 border-ink p-5 bg-surface flex flex-col gap-2">
+          <span className="font-mono font-bold text-13 uppercase tracking-wider text-ink">
             Guaranteed Reliability
           </span>
-          <p className="font-mono text-11 text-ink-soft">
+          <p className="font-mono text-13 text-ink-soft leading-normal">
             Deterministic groundability guards prevent hallucinating answers for unsupported
             topics. Tool choices are validated against required evidence before agent generation.
           </p>
