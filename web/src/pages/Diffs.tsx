@@ -1,8 +1,15 @@
-import { useState } from "react";
-import { useParams } from "react-router-dom";
-import DiffView, { DiffLine } from "../ui/DiffView";
-import LedgerRow from "../ui/LedgerRow";
-import Tag from "../ui/Tag";
+import React, { useEffect, useState } from "react";
+import { useParams, Link } from "react-router-dom";
+import Tag from "@/ui/Tag";
+import LedgerRow from "@/ui/LedgerRow";
+import DiffView from "@/ui/DiffView";
+import SourceBadge from "@/ui/SourceBadge";
+import Button from "@/ui/Button";
+
+interface DiffLine {
+  type: "added" | "removed" | "unchanged";
+  content: string;
+}
 
 interface OptimizerDiffEntry {
   id: string;
@@ -18,164 +25,147 @@ interface OptimizerDiffEntry {
   diffLines: DiffLine[];
 }
 
-const SAMPLE_DIFFS: OptimizerDiffEntry[] = [
-  {
-    id: "diff-001",
-    iteration: 1,
-    operation: "set_top_k",
-    path: "retrieval.top_k",
-    reason: "Address retrieval miss on fine-grained travel breakfast cap.",
-    failuresTargeted: ["case-012", "case-018"],
-    scoreBefore: 0.72,
-    scoreAfter: 0.81,
-    kept: true,
-    diffLines: [
-      { type: "unchanged", content: '  "retrieval": {' },
-      { type: "removed", content: '    "top_k": 3,' },
-      { type: "added", content: '    "top_k": 5,' },
-      { type: "unchanged", content: '    "hybrid_alpha": 0.5' },
-      { type: "unchanged", content: "  }" },
-    ],
-  },
-  {
-    id: "diff-002",
-    iteration: 2,
-    operation: "tighten_refusal_prompt",
-    path: "system_prompt",
-    reason: "Refuse cryptocurrency and non-supported financial instruments with explicit refusal rules.",
-    failuresTargeted: ["case-031"],
-    scoreBefore: 0.81,
-    scoreAfter: 0.88,
-    kept: true,
-    diffLines: [
-      { type: "unchanged", content: "You are an HR benefits assistant." },
-      { type: "added", content: "Explicitly refuse questions on crypto investments or unauthorized securities." },
-      { type: "unchanged", content: "Always ground statements in retrieved documentation." },
-    ],
-  },
-  {
-    id: "diff-003",
-    iteration: 3,
-    operation: "lower_min_score",
-    path: "retrieval.min_score",
-    reason: "Attempted to capture weak peripheral matches by lowering min_score threshold from 0.1 to 0.01.",
-    failuresTargeted: ["case-027"],
-    scoreBefore: 0.88,
-    scoreAfter: 0.82,
-    kept: false,
-    rollbackReason: "Regressed overall score from 88% down to 82% due to noisy retrieval chunks. ROLLED BACK.",
-    diffLines: [
-      { type: "unchanged", content: '  "retrieval": {' },
-      { type: "removed", content: '    "min_score": 0.10' },
-      { type: "added", content: '    "min_score": 0.01' },
-      { type: "unchanged", content: "  }" },
-    ],
-  },
-];
-
 export default function Diffs() {
   const { runId } = useParams<{ runId: string }>();
-  const currentRunId = runId || "run_current";
-  const [selectedDiffId, setSelectedDiffId] = useState<string>("diff-001");
+  const [loading, setLoading] = useState(true);
+  const [diffs, setDiffs] = useState<OptimizerDiffEntry[]>([]);
+  const [activeDiffId, setActiveDiffId] = useState<string>("");
 
-  const activeDiff = SAMPLE_DIFFS.find((d) => d.id === selectedDiffId) || SAMPLE_DIFFS[0];
+  useEffect(() => {
+    let active = true;
+    if (!runId) {
+      setLoading(false);
+      return;
+    }
+
+    setLoading(true);
+    fetch(`http://localhost:8000/api/runs/${runId}/changelog`)
+      .then((res) => {
+        if (!res.ok) throw new Error("Changelog not found");
+        return res.json();
+      })
+      .then((data: any[]) => {
+        if (!active) return;
+        const formatted: OptimizerDiffEntry[] = data.map((entry, idx) => {
+          const patch = entry.patches?.[0] || {};
+          return {
+            id: `diff-${idx + 1}`,
+            iteration: entry.iteration || idx + 1,
+            operation: patch.op || "patch",
+            path: patch.path || "definition",
+            reason: patch.rationale || "Automated optimizer patch",
+            failuresTargeted: entry.failure_ids_addressed || [],
+            scoreBefore: entry.score_before || 0.0,
+            scoreAfter: entry.score_after || 0.0,
+            kept: entry.kept !== false,
+            rollbackReason: entry.rollback_reason,
+            diffLines: [
+              { type: "unchanged", content: `// Iteration ${entry.iteration}` },
+              { type: "added", content: `+ ${patch.path}: ${JSON.stringify(patch.value)}` },
+            ],
+          };
+        });
+        setDiffs(formatted);
+        if (formatted.length > 0) {
+          setActiveDiffId(formatted[0].id);
+        }
+      })
+      .catch(() => {
+        if (active) setDiffs([]);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [runId]);
+
+  if (!runId) {
+    return (
+      <div className="flex flex-col items-center justify-center py-20 gap-4 text-center">
+        <SourceBadge source="empty" />
+        <h2 className="font-display font-bold text-24 uppercase text-ink">No Run Selected</h2>
+        <p className="text-14 font-mono text-ink-soft max-w-md">
+          Select a run from the Archive to inspect optimizer diffs.
+        </p>
+        <Link to="/archive">
+          <Button variant="primary">Go to Archive ↵</Button>
+        </Link>
+      </div>
+    );
+  }
+
+  if (loading) {
+    return (
+      <div className="py-20 text-center flex flex-col items-center gap-4">
+        <SourceBadge source="loading" runId={runId} />
+        <p className="font-mono text-14 text-ink-soft animate-pulse">Loading optimizer change log...</p>
+      </div>
+    );
+  }
+
+  if (diffs.length === 0) {
+    return (
+      <div className="flex flex-col items-center justify-center py-20 gap-4 text-center">
+        <SourceBadge source="empty" runId={runId} />
+        <h2 className="font-display font-bold text-24 uppercase text-ink">Zero Optimizer Diffs</h2>
+        <p className="text-14 font-mono text-ink-soft max-w-md">
+          Run <span className="font-bold">{runId}</span> had no optimizer iterations or was completed on v0.
+        </p>
+        <Link to={`/verdict/${runId}`}>
+          <Button variant="secondary">View Verdict</Button>
+        </Link>
+      </div>
+    );
+  }
+
+  const activeDiff = diffs.find((d) => d.id === activeDiffId) || diffs[0];
 
   return (
-    <div className="flex flex-col gap-8 py-4">
-      {/* Header */}
+    <div className="flex flex-col gap-12 py-4">
       <div className="flex flex-wrap items-center justify-between gap-4 border-b-2 border-ink pb-6">
         <div className="flex items-center gap-3">
-          <Tag label={`Run: ${currentRunId}`} variant="default" />
-          <Tag label="Optimizer Changelog" variant="outline" />
-          <span className="font-mono text-11 uppercase tracking-widest text-ink-soft">
-            {SAMPLE_DIFFS.length} Patches Evaluated
+          <SourceBadge source="live" runId={runId} />
+          <Tag label={`${diffs.length} Change(s)`} variant="outline" />
+          <span className="font-mono text-12 uppercase tracking-wider text-ink-soft">
+            Optimizer Change Log
           </span>
         </div>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-        {/* Left Column: Ledger of Changes */}
-        <div className="lg:col-span-5 flex flex-col gap-4">
-          <span className="font-mono font-bold text-11 uppercase tracking-widest text-ink">
-            Change Log History
-          </span>
-
-          <div className="border-t-2 border-b-2 border-ink flex flex-col">
-            {SAMPLE_DIFFS.map((entry) => {
-              const isSelected = entry.id === selectedDiffId;
-              const isRolledBack = !entry.kept;
-              return (
-                <LedgerRow
-                  key={entry.id}
-                  selected={isSelected}
-                  onClick={() => setSelectedDiffId(entry.id)}
-                  className="px-4 py-4 flex-col items-start gap-2"
-                >
-                  <div className="flex items-center justify-between w-full">
-                    <div className="flex items-center gap-2">
-                      <span className="font-bold text-11">Iter {entry.iteration}</span>
-                      <Tag
-                        label={entry.kept ? "KEPT" : "ROLLED BACK"}
-                        variant={entry.kept ? "ember" : "outline"}
-                      />
-                    </div>
-                    <span className="text-11 font-bold">
-                      {Math.round(entry.scoreBefore * 100)}% → {Math.round(entry.scoreAfter * 100)}%
-                    </span>
-                  </div>
-
-                  <p
-                    className={[
-                      "font-mono text-14 mt-1",
-                      isRolledBack ? "line-through opacity-60 text-ink-soft" : "text-ink font-bold",
-                    ].join(" ")}
-                  >
-                    {entry.operation} ({entry.path})
-                  </p>
-
-                  <span className="font-mono text-11 text-ink-soft truncate w-full">
-                    Targets: {entry.failuresTargeted.join(", ")}
-                  </span>
-                </LedgerRow>
-              );
-            })}
+        <div className="lg:col-span-5 flex flex-col border-2 border-ink bg-surface shadow-hard">
+          <div className="p-4 border-b-2 border-ink bg-paper">
+            <h2 className="font-mono font-bold text-12 uppercase tracking-wider text-ink">
+              Iterations & Patches
+            </h2>
+          </div>
+          <div className="flex flex-col">
+            {diffs.map((diff) => (
+              <LedgerRow
+                key={diff.id}
+                onClick={() => setActiveDiffId(diff.id)}
+                selected={diff.id === activeDiff.id}
+                className="px-4 py-4 flex-col items-start gap-2"
+              >
+                <div className="flex items-center justify-between w-full">
+                  <span className="font-bold">Iteration {diff.iteration}</span>
+                  <Tag label={diff.kept ? "KEPT" : "ROLLED BACK"} variant={diff.kept ? "default" : "outline"} />
+                </div>
+                <span className="text-12 font-mono text-ink-soft">{diff.operation}</span>
+              </LedgerRow>
+            ))}
           </div>
         </div>
 
-        {/* Right Column: Diff Viewer & Metadata */}
-        <div className="lg:col-span-7 flex flex-col gap-6">
-          <div className="border-2 border-ink p-6 bg-surface shadow-hard flex flex-col gap-4">
-            <div className="flex items-center justify-between">
-              <h2 className="font-mono font-bold text-14 uppercase tracking-widest text-ink">
-                Patch Details: {activeDiff.operation}
-              </h2>
-              <Tag
-                label={activeDiff.kept ? "APPLIED" : "ROLLED BACK"}
-                variant={activeDiff.kept ? "ember" : "default"}
-              />
-            </div>
-
-            <div className="flex flex-col gap-1 border-t border-ink pt-3 font-mono text-14">
-              <span className="font-bold text-ink">Reason / Hypothesis:</span>
-              <p className="text-ink-soft">{activeDiff.reason}</p>
-            </div>
-
-            {!activeDiff.kept && activeDiff.rollbackReason && (
-              <div
-                role="alert"
-                className="border border-ink p-3 bg-paper font-mono text-11 text-ember-text font-bold"
-              >
-                ⚠ {activeDiff.rollbackReason}
-              </div>
-            )}
-
-            <div className="flex flex-col gap-2 border-t border-ink pt-3">
-              <span className="font-mono font-bold text-11 uppercase text-ink-soft">
-                Agent Definition Diff ({activeDiff.path})
-              </span>
-              <DiffView lines={activeDiff.diffLines} />
-            </div>
-          </div>
+        <div className="lg:col-span-7 flex flex-col gap-4 border-2 border-ink p-6 bg-surface shadow-hard">
+          <h3 className="font-display font-bold text-18 uppercase text-ink">
+            Patch Details: {activeDiff.operation}
+          </h3>
+          <p className="font-mono text-13 text-ink-soft">{activeDiff.reason}</p>
+          <DiffView lines={activeDiff.diffLines} />
         </div>
       </div>
     </div>

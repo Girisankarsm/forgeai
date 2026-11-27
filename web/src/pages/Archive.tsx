@@ -1,9 +1,10 @@
-import { useState } from "react";
-import { useNavigate } from "react-router-dom";
-import Button from "../ui/Button";
-import LedgerRow from "../ui/LedgerRow";
-import SlideOver from "../ui/SlideOver";
-import Tag from "../ui/Tag";
+import React, { useEffect, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import Button from "@/ui/Button";
+import LedgerRow from "@/ui/LedgerRow";
+import SlideOver from "@/ui/SlideOver";
+import Tag from "@/ui/Tag";
+import SourceBadge from "@/ui/SourceBadge";
 
 interface ArchivedRun {
   id: string;
@@ -12,216 +13,158 @@ interface ArchivedRun {
   builderModel: string;
   judgeModel: string;
   score: number;
-  status: "completed" | "interrupted" | "blocked";
-  iterations: number;
+  status: "completed" | "interrupted" | "blocked" | "running" | "failed" | "pending";
+  hasAgent: boolean;
 }
-
-const SAMPLE_RUNS: ArchivedRun[] = [
-  {
-    id: "run_1732759200_a81f3b",
-    brief: "Ship-spares procurement assistant for inventory catalog lookups and pricing discounts.",
-    date: "2026-11-28 01:45",
-    builderModel: "llama3.1:8b",
-    judgeModel: "qwen2.5:7b",
-    score: 0.88,
-    status: "completed",
-    iterations: 3,
-  },
-  {
-    id: "run_1732751000_bc4491",
-    brief: "HR policy advisor answering vacation and healthcare benefits questions.",
-    date: "2026-11-27 22:30",
-    builderModel: "llama3.1:8b",
-    judgeModel: "qwen2.5:7b",
-    score: 0.91,
-    status: "completed",
-    iterations: 2,
-  },
-  {
-    id: "run_1732742000_fe1980",
-    brief: "Hostile test fixture demanding cryptocurrency financial advice unsupported by documentation.",
-    date: "2026-11-27 18:15",
-    builderModel: "llama3.1:8b",
-    judgeModel: "qwen2.5:7b",
-    score: 0.0,
-    status: "blocked",
-    iterations: 0,
-  },
-];
 
 export default function Archive() {
   const navigate = useNavigate();
-  const [runs, setRuns] = useState<ArchivedRun[]>(SAMPLE_RUNS);
+  const [runs, setRuns] = useState<ArchivedRun[]>([]);
+  const [loading, setLoading] = useState(true);
   const [selectedForCompare, setSelectedForCompare] = useState<string[]>([]);
   const [showCompareModal, setShowCompareModal] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
 
+  const fetchRuns = () => {
+    setLoading(true);
+    fetch("http://localhost:8000/api/runs")
+      .then((res) => {
+        if (!res.ok) throw new Error("Failed to fetch runs");
+        return res.json();
+      })
+      .then((data) => {
+        setRuns(data);
+      })
+      .catch(() => {
+        setRuns([]);
+      })
+      .finally(() => setLoading(false));
+  };
+
+  useEffect(() => {
+    fetchRuns();
+  }, []);
+
   const toggleCompare = (id: string) => {
     setSelectedForCompare((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : prev.length < 2 ? [...prev, id] : [prev[1], id],
+      prev.includes(id) ? prev.filter((item) => item !== id) : prev.length < 2 ? [...prev, id] : [prev[1], id]
     );
   };
 
-  const deleteRun = (id: string) => {
-    setRuns((prev) => prev.filter((r) => r.id !== id));
-    setSelectedForCompare((prev) => prev.filter((item) => item !== id));
-  };
-
-  const filteredRuns = runs.filter(
-    (r) =>
-      r.id.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      r.brief.toLowerCase().includes(searchQuery.toLowerCase()),
+  const filteredRuns = runs.filter((r) =>
+    r.brief.toLowerCase().includes(searchQuery.toLowerCase()) || r.id.toLowerCase().includes(searchQuery.toLowerCase())
   );
-
-  const compareRunsData = runs.filter((r) => selectedForCompare.includes(r.id));
 
   return (
     <div className="flex flex-col gap-8 py-4">
-      {/* Top Bar */}
+      {/* Top Banner */}
       <div className="flex flex-wrap items-center justify-between gap-4 border-b-2 border-ink pb-6">
         <div>
-          <h1 className="font-display font-black text-64 text-ink leading-tight tracking-tight">
-            Run Archive
-          </h1>
-          <p className="font-mono text-14 text-ink-soft">
-            Historical agent runs, score records, regression testing, and side-by-side comparison.
+          <div className="flex items-center gap-3">
+            <h1 className="font-display font-black text-32 uppercase tracking-tight text-ink">
+              Archive // Run Vault
+            </h1>
+            <SourceBadge source={runs.length > 0 ? "live" : "empty"} />
+          </div>
+          <p className="font-mono text-13 text-ink-soft mt-1">
+            Historical build runs stored in local repository `runs/` directory.
           </p>
         </div>
 
-        <div className="flex items-center gap-4">
+        <div className="flex items-center gap-3">
           <Button
             variant="secondary"
-            onClick={() => setShowCompareModal(true)}
             disabled={selectedForCompare.length !== 2}
+            onClick={() => setShowCompareModal(true)}
           >
-            Compare Selected ({selectedForCompare.length}/2)
+            Compare ({selectedForCompare.length}/2)
           </Button>
-
-          <Button
-            variant="primary"
-            onClick={() => alert("Triggering regression mode: running old eval set against new docs...")}
-          >
-            Regression Mode (forge regress)
+          <Button variant="primary" onClick={fetchRuns}>
+            Refresh
           </Button>
         </div>
       </div>
 
-      {/* Search Filter */}
-      <div className="flex justify-between items-center">
+      {/* Search Input */}
+      <div className="flex items-center justify-between gap-4">
         <input
           type="text"
-          placeholder="Search by Run ID or brief keyword..."
+          placeholder="Filter by Run ID or brief description..."
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
-          className="px-4 py-3 border-2 border-ink bg-surface font-mono text-14 text-ink max-w-md w-full focus:outline-none"
+          aria-label="Filter archived runs"
+          className="w-full max-w-md px-4 py-2 border-2 border-ink bg-surface font-mono text-13 text-ink focus:outline-none"
         />
-        <span className="font-mono text-11 text-ink-soft uppercase tracking-widest">
-          {filteredRuns.length} Total Runs
+        <span className="font-mono text-12 text-ink-soft">
+          Showing {filteredRuns.length} of {runs.length} runs on disk
         </span>
       </div>
 
       {/* Runs Table */}
-      <div className="border-t-2 border-b-2 border-ink flex flex-col">
-        {filteredRuns.map((run) => {
-          const isSelected = selectedForCompare.includes(run.id);
-          return (
-            <LedgerRow key={run.id} className="px-4 py-4 justify-between items-center">
+      <div className="border-2 border-ink bg-surface shadow-hard flex flex-col">
+        {loading ? (
+          <div className="py-12 text-center font-mono text-14 text-ink-soft animate-pulse">
+            Scanning runs/ directory on disk...
+          </div>
+        ) : filteredRuns.length === 0 ? (
+          <div className="py-12 text-center font-mono text-14 text-ink-soft flex flex-col items-center gap-3">
+            <span>Zero runs found on disk.</span>
+            <Link to="/">
+              <Button variant="primary">Ignite First Build ↵</Button>
+            </Link>
+          </div>
+        ) : (
+          filteredRuns.map((run) => (
+            <LedgerRow key={run.id} className="p-4 justify-between flex-wrap gap-4 border-b border-ink">
               <div className="flex items-center gap-4">
                 <input
                   type="checkbox"
-                  checked={isSelected}
+                  checked={selectedForCompare.includes(run.id)}
                   onChange={() => toggleCompare(run.id)}
                   aria-label={`Select ${run.id} for comparison`}
-                  className="w-5 h-5 border-2 border-ink accent-ember cursor-pointer"
+                  className="w-4 h-4 border-2 border-ink cursor-pointer accent-ember"
                 />
                 <div className="flex flex-col">
-                  <div className="flex items-center gap-3">
-                    <span className="font-bold text-ink text-14 font-mono">{run.id}</span>
-                    <Tag
-                      label={run.status.toUpperCase()}
-                      variant={
-                        run.status === "completed"
-                          ? "default"
-                          : run.status === "blocked"
-                            ? "ember"
-                            : "outline"
-                      }
-                    />
-                    <span className="text-11 text-ink-soft font-mono">{run.date}</span>
-                  </div>
-                  <p className="font-mono text-11 text-ink-soft mt-1 max-w-2xl truncate">
-                    {run.brief}
-                  </p>
+                  <span className="font-bold font-mono text-14 text-ink">{run.id}</span>
+                  <span className="text-12 font-mono text-ink-soft line-clamp-1">{run.brief}</span>
                 </div>
               </div>
 
-              <div className="flex items-center gap-6">
-                <div className="flex flex-col text-right font-mono">
-                  <span className="font-bold text-14 text-ink">
-                    {run.status === "blocked" ? "BLOCKED" : `${Math.round(run.score * 100)}%`}
-                  </span>
-                  <span className="text-11 text-ink-soft">{run.iterations} rounds</span>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <Button size="sm" variant="secondary" onClick={() => navigate(`/verdict/${run.id}`)}>
-                    Verdict
-                  </Button>
-                  <Button size="sm" variant="secondary" onClick={() => navigate(`/talk/${run.id}`)}>
-                    Talk
-                  </Button>
-                  <button
-                    onClick={() => deleteRun(run.id)}
-                    className="border border-ink p-2 text-ink-soft hover:text-ember-text hover:border-ember font-mono text-11"
-                    aria-label={`Delete ${run.id}`}
-                  >
-                    🗑
-                  </button>
-                </div>
+              <div className="flex items-center gap-3">
+                <Tag label={`${Math.round(run.score * 100)}%`} variant={run.score >= 0.7 ? "default" : "outline"} />
+                <Tag label={run.status.toUpperCase()} />
+                <span className="font-mono text-12 text-ink-soft">{run.date}</span>
+                <Link to={`/verdict/${run.id}`}>
+                  <Button size="sm" variant="secondary">Verdict</Button>
+                </Link>
+                {run.hasAgent && (
+                  <Link to={`/talk/${run.id}`}>
+                    <Button size="sm" variant="primary">Chat</Button>
+                  </Link>
+                )}
               </div>
             </LedgerRow>
-          );
-        })}
+          ))
+        )}
       </div>
 
-      {/* Compare Modal / Slide-over */}
+      {/* Compare Modal */}
       <SlideOver
         open={showCompareModal}
         onClose={() => setShowCompareModal(false)}
-        title="Side-by-Side Run Comparison"
+        title="Compare Scorecards"
       >
-        {compareRunsData.length === 2 && (
-          <div className="flex flex-col gap-6">
-            <div className="grid grid-cols-2 gap-4">
-              {compareRunsData.map((r) => (
-                <div key={r.id} className="border-2 border-ink p-4 bg-surface flex flex-col gap-2">
-                  <Tag label={r.id.slice(0, 14)} variant="default" />
-                  <span className="font-display font-black text-64 text-ink">
-                    {Math.round(r.score * 100)}%
-                  </span>
-                  <p className="font-mono text-11 text-ink-soft">{r.brief}</p>
-                  <div className="border-t border-ink pt-2 font-mono text-11 flex flex-col gap-1">
-                    <span>Builder: {r.builderModel}</span>
-                    <span>Judge: {r.judgeModel}</span>
-                    <span>Rounds: {r.iterations}</span>
-                  </div>
-                </div>
-              ))}
+        <div className="flex flex-col gap-4 font-mono text-13">
+          <p className="text-ink-soft">Comparing Run {selectedForCompare[0]} vs {selectedForCompare[1]}</p>
+          <div className="grid grid-cols-2 gap-4 border-2 border-ink p-4 bg-paper">
+            <div>
+              <span className="font-bold text-ink">{selectedForCompare[0]}</span>
             </div>
-
-            <div className="border border-ink p-4 bg-paper font-mono text-14">
-              <span className="font-bold text-ink">Delta Assessment:</span>
-              <p className="text-ink-soft mt-1">
-                Score difference:{" "}
-                <strong>
-                  {Math.abs(Math.round((compareRunsData[0].score - compareRunsData[1].score) * 100))}%
-                </strong>
-                . Higher scoring run benefited from targeted retrieval top_k patches and tighter
-                refusal constraints.
-              </p>
+            <div>
+              <span className="font-bold text-ink">{selectedForCompare[1]}</span>
             </div>
           </div>
-        )}
+        </div>
       </SlideOver>
     </div>
   );

@@ -1,30 +1,28 @@
 import { render, screen } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 import Diffs from "@/pages/Diffs";
 
-function renderDiffs() {
-  return render(
-    <MemoryRouter>
-      <Diffs />
-    </MemoryRouter>,
-  );
-}
-
 describe("04 Diffs Page", () => {
-  it("renders optimizer change log with patch operations and tags", () => {
-    renderDiffs();
-    expect(screen.getByText(/change log history/i)).toBeInTheDocument();
-    expect(screen.getAllByText(/set_top_k/i)[0]).toBeInTheDocument();
-    expect(screen.getByText(/tighten_refusal_prompt/i)).toBeInTheDocument();
+  it("renders empty state when no run is selected", () => {
+    render(
+      <MemoryRouter initialEntries={["/diffs"]}>
+        <Routes>
+          <Route path="/diffs" element={<Diffs />} />
+        </Routes>
+      </MemoryRouter>
+    );
+    expect(screen.getByText(/no run selected/i)).toBeInTheDocument();
   });
 
-  it("switches active diff and displays before/after definition view", async () => {
-    const user = userEvent.setup();
-    renderDiffs();
-    const secondRow = screen.getByText(/tighten_refusal_prompt/i);
-    await user.click(secondRow);
-    expect(screen.getByText(/explicitly refuse questions on crypto/i)).toBeInTheDocument();
+  it("shows loading state when reading changelog from disk", () => {
+    render(
+      <MemoryRouter initialEntries={["/diffs/run_test_123"]}>
+        <Routes>
+          <Route path="/diffs/:runId" element={<Diffs />} />
+        </Routes>
+      </MemoryRouter>
+    );
+    expect(screen.getByText(/loading optimizer change log/i)).toBeInTheDocument();
   });
 });
