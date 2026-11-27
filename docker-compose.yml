@@ -1,0 +1,27 @@
+services:
+  forgeai:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "8000:8000"
+    environment:
+      - FORGEAI_LLM_PROVIDER=ollama
+      - FORGEAI_OLLAMA_BASE_URL=http://ollama:11434
+      - FORGEAI_BUILDER_MODEL=llama3.2:3b
+      - FORGEAI_JUDGE_MODEL=llama3.2:3b
+    volumes:
+      - ./runs:/app/runs
+      - ./demos:/app/demos
+    depends_on:
+      - ollama
+
+  ollama:
+    image: ollama/ollama:latest
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+
+volumes:
+  ollama_data:

@@ -1,0 +1,98 @@
+"""Unit tests for the Agent Generator stage."""
+
+from pathlib import Path
+
+import pytest
+
+from forgeai.core.models import (
+    AgentDefinition,
+    CoverageStatus,
+    GroundabilitySummary,
+    Requirements,
+    TopicCoverage,
+)
+from forgeai.llm.fake import FakeLLMClient
+from forgeai.settings import Settings
+from forgeai.stages.generator import AgentGeneratorStage, GeneratorInput
+from forgeai.tools.registry import get_default_tool_registry
+
+
+@pytest.mark.asyncio
+async def test_agent_generator_attaches_only_valid_tools(tmp_path: Path):
+    stage = AgentGeneratorStage()
+    fake_llm = FakeLLMClient()
+    settings = Settings()
+    registry = get_default_tool_registry()
+
+    # Model proposes 2 tools:
+    # 1. calculator (justified by pricing totals)
+    # 2. http_api (weather - completely unjustified in HR/benefits brief!)
+    fake_llm.enqueue_json(
+        {
+            "name": "BenefitsBot",
+            "system_prompt": (
+                "You are a benefits assistant helping with healthcare coverage and costs."
+            ),
+            "chunk_size": 256,
+            "chunk_overlap": 32,
+            "top_k": 4,
+            "hybrid_alpha": 0.6,
+            "min_score": 0.1,
+            "proposed_tools": [
+                {
+                    "name": "calculator",
+                    "justification": "Calculate employee monthly contribution costs and totals",
+                    "requirement_ref": "req-1",
+                },
+                {
+                    "name": "http_api",
+                    "justification": "Check outdoor weather",
+                    "requirement_ref": "req-2",
+                },
+            ],
+            "refusal_policy": "Strictly refuse unsupported inquiries.",
+        }
+    )
+
+    req = Requirements(
+        scope="Benefits cost assistant calculating healthcare plans and total contributions.",
+        audience="employees",
+        tone="professional",
+        must_answer_topics=["healthcare plans", "cost calculation"],
+        must_refuse_topics=["weather", "legal liabilities"],
+    )
+
+    ground = GroundabilitySummary(
+        topics=[
+            TopicCoverage(
+                topic="healthcare plans",
+                status=CoverageStatus.SUPPORTED,
+                retrieval_score=0.9,
+            )
+        ]
+    )
+
+    inp = GeneratorInput(
+        requirements=req,
+        groundability=ground,
+        registry=registry,
+        iteration=0,
+    )
+
+    agent_def = await stage.run(inp, run_dir=tmp_path, client=fake_llm, settings=settings)
+
+    assert isinstance(agent_def, AgentDefinition)
+    assert agent_def.name == "BenefitsBot"
+    assert agent_def.chunking.size == 256
+    assert agent_def.retrieval.top_k == 4
+
+    # Crucial assertion: Calculator was ACCEPTED, Weather was REJECTED by deterministic validator!
+    tool_names = [t.name for t in agent_def.tools]
+    assert "calculator" in tool_names
+    assert "http_api" not in tool_names
+
+    assert "calculator" in agent_def.generation_rationale
+    assert "REJECTED" in agent_def.generation_rationale["http_api"]
+
+    # Verify persisted agent_v0.json
+    assert (tmp_path / "agent_v0.json").exists()

@@ -1,0 +1,42 @@
+"""Central settings — single source of truth for all configuration."""
+
+from pathlib import Path
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    # LLM
+    ollama_base_url: str = Field(default="http://localhost:11434")
+    default_model: str = Field(default="llama3.1:8b")
+    judge_model: str = Field(default="qwen2.5:7b")
+    embed_model: str = Field(default="nomic-embed-text")
+    max_retries: int = Field(default=2, ge=0, le=5)
+    request_timeout: float = Field(default=60.0, gt=0)
+
+    # Pipeline
+    runs_dir: Path = Field(default=Path("runs"))
+    max_eval_cases: int = Field(default=30, ge=5)
+    max_optimizer_iterations: int = Field(default=3, ge=1, le=5)
+    improvement_threshold: float = Field(default=0.01, ge=0.0)
+
+    # Logging
+    log_level: str = Field(default="INFO")
+
+    def run_dir(self, run_id: str) -> Path:
+        """Return the directory for a specific run, creating it if needed."""
+        d = self.runs_dir / run_id
+        d.mkdir(parents=True, exist_ok=True)
+        return d
+
+
+def get_settings() -> Settings:
+    """Return a cached Settings instance."""
+    return Settings()
