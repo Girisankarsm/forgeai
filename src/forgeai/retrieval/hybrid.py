@@ -14,6 +14,7 @@ from rank_bm25 import BM25Okapi
 from forgeai.core.models import CitationRef
 from forgeai.ingest.chunking import Chunk
 from forgeai.retrieval.citation import chunk_to_citation
+from forgeai.settings import get_settings
 
 if TYPE_CHECKING:
     from forgeai.llm.base import LLMClient
@@ -60,12 +61,12 @@ class HybridRetriever:
         self,
         chunks: list[Chunk],
         embeddings: np.ndarray | None = None,
-        embed_model: str = "nomic-embed-text",
+        embed_model: str | None = None,
         k_rrf: int = 60,
     ) -> None:
         self.chunks = chunks
         self.embeddings = embeddings
-        self.embed_model = embed_model
+        self.embed_model = embed_model or get_settings().embed_model
         self.k_rrf = k_rrf
 
         # Build BM25 index
@@ -82,16 +83,21 @@ class HybridRetriever:
         cls,
         chunks: list[Chunk],
         client: LLMClient,
-        embed_model: str = "nomic-embed-text",
+        embed_model: str | None = None,
     ) -> HybridRetriever:
         """Asynchronously build dense embeddings and construct retriever."""
+        selected_embed_model = embed_model or get_settings().embed_model
         if not chunks:
-            return cls(chunks=[], embeddings=np.empty((0, 384), dtype=np.float32))
+            return cls(
+                chunks=[],
+                embeddings=np.empty((0, 384), dtype=np.float32),
+                embed_model=selected_embed_model,
+            )
 
         texts = [c.text for c in chunks]
-        vecs = await client.embed(texts, model=embed_model)
+        vecs = await client.embed(texts, model=selected_embed_model)
         emb_array = np.array(vecs, dtype=np.float32)
-        return cls(chunks=chunks, embeddings=emb_array, embed_model=embed_model)
+        return cls(chunks=chunks, embeddings=emb_array, embed_model=selected_embed_model)
 
     async def retrieve(
         self,
@@ -200,11 +206,12 @@ class HybridRetriever:
             np.save(directory / "embeddings.npy", self.embeddings)
 
     @classmethod
-    def load(cls, directory: Path, embed_model: str = "nomic-embed-text") -> HybridRetriever:
+    def load(cls, directory: Path, embed_model: str | None = None) -> HybridRetriever:
         """Load persisted index from disk."""
+        selected_embed_model = embed_model or get_settings().embed_model
         meta_file = directory / "chunks.json"
         if not meta_file.exists():
-            return cls(chunks=[])
+            return cls(chunks=[], embed_model=selected_embed_model)
 
         raw_chunks = json.loads(meta_file.read_text())
         chunks = [
@@ -220,4 +227,4 @@ class HybridRetriever:
         ]
         emb_file = directory / "embeddings.npy"
         embeddings = np.load(emb_file) if emb_file.exists() else None
-        return cls(chunks=chunks, embeddings=embeddings, embed_model=embed_model)
+        return cls(chunks=chunks, embeddings=embeddings, embed_model=selected_embed_model)

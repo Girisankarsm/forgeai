@@ -18,6 +18,7 @@ from forgeai.judge.deterministic import run_deterministic_checks
 from forgeai.judge.rubric import judge_with_rubric
 from forgeai.judge.types import JudgeCaseInput, JudgeCaseOutput, JudgeCitation
 from forgeai.llm.base import LLMClient
+from forgeai.settings import get_settings
 
 log = logging.getLogger(__name__)
 
@@ -50,7 +51,7 @@ async def run_judge(
     *,
     output_dir: Path,
     use_llm_rubric: bool = True,
-    judge_model: str = "qwen2.5:7b",
+    judge_model: str | None = None,
     trace_dir: Path | None = None,
     iteration: int = 0,
     ci_seed: int = 42,
@@ -62,6 +63,7 @@ async def run_judge(
         (list[JudgeCaseOutput], CalibrationReport)
     """
     output_dir.mkdir(parents=True, exist_ok=True)
+    selected_judge_model = judge_model or get_settings().judge_model
     started_at = time.time()
     started_clock = time.perf_counter()
     if trace_dir is not None:
@@ -98,7 +100,7 @@ async def run_judge(
             rub_score, rub_meta = await judge_with_rubric(
                 case,
                 llm,
-                model=judge_model,
+                model=selected_judge_model,
                 run_dir=trace_dir or output_dir,
             )
         else:

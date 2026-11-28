@@ -27,6 +27,46 @@ export interface BuildResponse {
   duplicate_files_skipped?: string[];
 }
 
+export interface BuildConfig {
+  builder_model: string;
+  judge_model: string;
+  available_models: string[];
+  budget_tokens: number;
+  max_rounds: number;
+}
+
+export async function getBuildConfig(): Promise<BuildConfig> {
+  const res = await fetch(`${API_BASE}/config`);
+  if (!res.ok) {
+    throw new Error("Build configuration is unavailable.");
+  }
+  const result: unknown = await res.json();
+  if (
+    typeof result !== "object" ||
+    result === null ||
+    !("builder_model" in result) ||
+    typeof result.builder_model !== "string" ||
+    !("judge_model" in result) ||
+    typeof result.judge_model !== "string" ||
+    !("available_models" in result) ||
+    !Array.isArray(result.available_models) ||
+    !result.available_models.every((model) => typeof model === "string") ||
+    !("budget_tokens" in result) ||
+    typeof result.budget_tokens !== "number" ||
+    !("max_rounds" in result) ||
+    typeof result.max_rounds !== "number"
+  ) {
+    throw new Error("The server returned invalid build configuration.");
+  }
+  return {
+    builder_model: result.builder_model,
+    judge_model: result.judge_model,
+    available_models: result.available_models,
+    budget_tokens: result.budget_tokens,
+    max_rounds: result.max_rounds,
+  };
+}
+
 export async function startBuild(params: StartBuildParams): Promise<BuildResponse> {
   const formData = new FormData();
   formData.append("brief", params.brief);

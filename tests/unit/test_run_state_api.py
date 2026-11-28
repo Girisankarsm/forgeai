@@ -12,6 +12,25 @@ def client():
     return TestClient(app)
 
 
+def test_public_build_config_uses_central_settings(client: TestClient, monkeypatch):
+    monkeypatch.setenv("DEFAULT_MODEL", "builder-custom:1")
+    monkeypatch.setenv("JUDGE_MODEL", "judge-custom:1")
+    monkeypatch.setenv("AVAILABLE_MODELS", '["builder-custom:1","judge-custom:1"]')
+    monkeypatch.setenv("DEFAULT_TOKEN_BUDGET", "150000")
+    monkeypatch.setenv("MAX_OPTIMIZER_ITERATIONS", "2")
+
+    response = client.get("/api/config")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "builder_model": "builder-custom:1",
+        "judge_model": "judge-custom:1",
+        "available_models": ["builder-custom:1", "judge-custom:1"],
+        "budget_tokens": 150000,
+        "max_rounds": 2,
+    }
+
+
 def test_failed_run_state_contract(client: TestClient, tmp_path: Path, monkeypatch):
     monkeypatch.setenv("FORGE_ENV", "test")
     # Point _run_path to tmp_path

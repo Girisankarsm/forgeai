@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from forgeai.core.models import AgentDefinition, CitationRef
 from forgeai.llm.base import Message
 from forgeai.retrieval.hybrid import RetrievedChunk
+from forgeai.settings import get_settings
 from forgeai.tools.registry import ToolRegistry, get_default_tool_registry
 
 if TYPE_CHECKING:
@@ -149,13 +150,13 @@ class ChatRunner:
         retriever: HybridRetriever,
         client: LLMClient,
         registry: ToolRegistry | None = None,
-        model: str = "llama3.1:8b",
+        model: str | None = None,
     ) -> None:
         self.definition = definition
         self.retriever = retriever
         self.client = client
         self.registry = registry or get_default_tool_registry()
-        self.model = model
+        self.model = model or get_settings().default_model
         self.history: list[Message] = []
 
     @classmethod
@@ -164,7 +165,7 @@ class ChatRunner:
         agent_path: Path,
         retriever: HybridRetriever,
         client: LLMClient,
-        model: str = "llama3.1:8b",
+        model: str | None = None,
     ) -> ChatRunner:
         data = json.loads(agent_path.read_text())
         definition = AgentDefinition.model_validate(data)

@@ -18,6 +18,7 @@ from tenacity import (
 )
 
 from forgeai.llm.base import LLMClient, LLMResponse, Message
+from forgeai.settings import get_settings
 
 log = structlog.get_logger(__name__)
 
@@ -32,16 +33,17 @@ class OllamaClient(LLMClient):
 
     def __init__(
         self,
-        base_url: str = "http://localhost:11434",
-        max_retries: int = 2,
-        timeout: float = 60.0,
+        base_url: str | None = None,
+        max_retries: int | None = None,
+        timeout: float | None = None,
     ) -> None:
-        self._base_url = base_url.rstrip("/")
-        self._max_retries = max_retries
-        self._default_timeout = timeout
+        settings = get_settings()
+        self._base_url = (base_url or settings.ollama_base_url).rstrip("/")
+        self._max_retries = max_retries if max_retries is not None else settings.max_retries
+        self._default_timeout = timeout if timeout is not None else settings.request_timeout
         self._http = httpx.AsyncClient(
             base_url=self._base_url,
-            timeout=timeout,
+            timeout=self._default_timeout,
         )
 
     async def complete(

@@ -27,6 +27,7 @@ from forgeai.llm.base import LLMClient
 from forgeai.optimizer.applicator import apply_patches
 from forgeai.optimizer.classifier import classify_failure
 from forgeai.optimizer.patcher import generate_patches
+from forgeai.settings import get_settings
 
 log = logging.getLogger(__name__)
 
@@ -93,7 +94,7 @@ async def run_optimizer(
     max_iterations: int = MAX_ITERATIONS,
     target_score: float = TARGET_SCORE,
     ci_seed: int = 42,
-    judge_model: str = "qwen2.5:7b",
+    judge_model: str | None = None,
     agent_evaluator: AgentEvaluator | None = None,
 ) -> tuple[AgentDefinition, list[ChangeLogEntry]]:
     """Run at most three targeted patch/evaluate/rollback rounds."""
@@ -103,6 +104,7 @@ async def run_optimizer(
         raise ValueError("target_score must be between 0 and 1")
 
     output_dir.mkdir(parents=True, exist_ok=True)
+    selected_judge_model = judge_model or get_settings().judge_model
     changelog: list[ChangeLogEntry] = []
     iteration_scores: list[IterationScore] = []
     current_agent = agent
@@ -117,7 +119,7 @@ async def run_optimizer(
         llm=llm,
         output_dir=baseline_dir,
         use_llm_rubric=use_llm_rubric,
-        judge_model=judge_model,
+        judge_model=selected_judge_model,
         trace_dir=output_dir,
         iteration=0,
         ci_seed=ci_seed,
@@ -194,7 +196,7 @@ async def run_optimizer(
             llm=llm,
             output_dir=iteration_dir,
             use_llm_rubric=use_llm_rubric,
-            judge_model=judge_model,
+            judge_model=selected_judge_model,
             trace_dir=output_dir,
             iteration=iteration,
             ci_seed=ci_seed,
