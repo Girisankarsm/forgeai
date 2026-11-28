@@ -99,7 +99,7 @@ export default function Build() {
   const navigate = useNavigate();
   const currentRunId = runId ?? "";
 
-  const { stages, logs, meter, alert, checkpoint, completed, connected } = useSSE(runId || null);
+  const { stages, logs, meter, alert, checkpoint, completed, failed, connected } = useSSE(runId || null);
 
   const [selectedStage, setSelectedStage] = useState<string | null>(null);
   const [showCancelConfirm, setShowCancelConfirm] = useState(false);
@@ -223,16 +223,24 @@ export default function Build() {
           <div className="flex items-center gap-3">
             <Tag label={`Run: ${currentRunId}`} variant="default" />
             <span className="font-mono text-11 uppercase tracking-widest text-ink-soft">
-              Status: {completed ? "Finished" : connected ? "Live SSE Connected" : "Connecting..."}
+              Status: {failed ? "Failed" : completed ? "Finished" : connected ? "Live SSE Connected" : "Connecting..."}
             </span>
           </div>
           <h1 className="font-display font-black text-64 text-ink leading-tight tracking-tight">
-            {completed ? "Complete" : `Stage 0${activeStageIdx}: ${activeStage.label}`}
+            {failed ? "Build Blocked" : completed ? "Complete" : `Stage 0${activeStageIdx}: ${activeStage.label}`}
           </h1>
         </div>
 
         <div className="flex items-center gap-4">
-          {completed ? (
+          {failed ? (
+            <Button
+              variant="secondary"
+              onClick={() => navigate("/brief")}
+              className="py-3 px-6"
+            >
+              Start New Run
+            </Button>
+          ) : completed ? (
             <Button
               variant="primary"
               onClick={() => navigate(`/verdict/${currentRunId}`)}

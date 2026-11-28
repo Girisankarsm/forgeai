@@ -68,11 +68,37 @@ export function useSSE(runId: string | null) {
   const [alert, setAlert] = useState<AlertState | null>(null);
   const [checkpoint, setCheckpoint] = useState<CheckpointData | null>(null);
   const [completed, setCompleted] = useState(false);
+  const [failed, setFailed] = useState(false);
   const [connected, setConnected] = useState(false);
   const eventSourceRef = useRef<EventSource | null>(null);
 
   useEffect(() => {
     if (!runId) return;
+
+    // Pre-populate initial stages from disk / run status if available
+    fetch(`${API_BASE}/runs/${runId}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: unknown) => {
+        if (!data || typeof data !== "object") return;
+        const d = data as Record<string, unknown>;
+        if (Array.isArray(d.stages)) {
+          setStages((prev) =>
+            prev.map((s) => {
+              const matched = (d.stages as Array<Record<string, unknown>>).find(
+                (item) => item.name === s.id,
+              );
+              if (matched && isStageStatus(matched.status)) {
+                return { ...s, status: matched.status as StageBlock["status"] };
+              }
+              return s;
+            }),
+          );
+        }
+        if (d.blocked === true) {
+          setFailed(true);
+        }
+      })
+      .catch(() => {});
 
     const es = new EventSource(`${API_BASE}/runs/${runId}/events`);
     eventSourceRef.current = es;
@@ -140,6 +166,7 @@ export function useSSE(runId: string | null) {
       setStages((prev) =>
         prev.map((s) => (s.id === targetId ? { ...s, status: "failed" } : s)),
       );
+      setFailed(true);
       setAlert({
         level: "error",
         title: `Stage ${stageKey} Failed`,
@@ -238,8 +265,14 @@ export function useSSE(runId: string | null) {
     });
 
     // Completion events
-    const handleFinished = () => {
-      setCompleted(true);
+    const handleFinished = (e: MessageEvent) => {
+      const data = parseData(e);
+      if (data.blocked === true || data.status === "blocked") {
+        setFailed(true);
+        setCompleted(false);
+      } else {
+        setCompleted(true);
+      }
       es.close();
     };
 
@@ -251,5 +284,5 @@ export function useSSE(runId: string | null) {
     };
   }, [runId]);
 
-  return { stages, logs, meter, alert, checkpoint, completed, connected };
+  return { stages, logs, meter, alert, checkpoint, completed, failed, connected };
 }
