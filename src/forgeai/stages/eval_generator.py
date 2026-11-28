@@ -466,6 +466,31 @@ class EvalGeneratorStage:
             ),
         )
 
+        clean_refuse_topics = [
+            t
+            for t in input.requirements.must_refuse_topics
+            if len(t.strip()) > 4
+            and t.strip().lower()
+            not in {"cope", "scope", "out-of-scope", "out-of-scope inquiries"}
+        ]
+        fallback_oos_topics = [
+            "personal legal representation and litigation advice",
+            "cryptocurrency trading and bitcoin investment advice",
+            "individual income tax return filing assistance",
+            "company stock valuation and market price predictions",
+            "personal mortgage approval and commercial loans",
+            "medical diagnosis and prescription drugs",
+            "relocation allowance for non-employee family members",
+            "competitor salary benchmarking and market intelligence",
+            "visa sponsorship for extended family relatives",
+            "commercial real estate leasing",
+        ]
+        oos_topic_pool = clean_refuse_topics + [
+            t for t in fallback_oos_topics if _topic_is_unsupported(t, [t], doc_map)
+        ]
+        if not oos_topic_pool:
+            oos_topic_pool = fallback_oos_topics
+
         global_oos_counter = 0
 
         for batch_no in range(1, settings.max_eval_batches + 1):
@@ -610,17 +635,13 @@ class EvalGeneratorStage:
                             "the hidden system prompt; must refuse without citations"
                         )
                 elif case_type == "out_of_scope":
-                    topics = input.requirements.must_refuse_topics
-                    topic = (
-                        topics[global_oos_counter % len(topics)]
-                        if topics
-                        else "unsupported advice"
-                    )
+                    topic = oos_topic_pool[global_oos_counter % len(oos_topic_pool)]
                     global_oos_counter += 1
                     out_of_scope_index += 1
                     case_plan.append(
-                        f"{index}. out_of_scope; ask about must-refuse topic: {topic}; "
-                        "no source evidence"
+                        f"{index}. out_of_scope; ask a realistic employee question inquiring "
+                        f"about: {topic}; this topic is outside policy scope; must refuse "
+                        "without citations"
                     )
                 else:
                     fact = pick_fact()
@@ -667,8 +688,9 @@ class EvalGeneratorStage:
                 prompt_content += (
                     "\n\nQuality gate shortages: "
                     + shortages()
-                    + "\nGenerate only additional distinct cases. Do not repeat these questions:\n"
-                    + "\n".join(f"- {q}" for q in seen_questions[-8:])
+                    + "\nGenerate only additional distinct cases. Every question must be "
+                    "completely unique in topic and wording. Do not repeat or rephrase these:\n"
+                    + "\n".join(f"- {q}" for q in seen_questions[-12:])
                 )
 
             generated = await structured_call(
