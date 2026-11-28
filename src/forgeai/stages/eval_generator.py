@@ -402,23 +402,53 @@ class EvalGeneratorStage:
         generation_failures: list[str] = []
         accepted_fact_quotes: set[str] = set()
         batch_used_quotes: set[str] = set()
+        failed_fact_quotes: set[str] = set()
+        fact_doc_index = 0
 
         def pick_fact(
             exclude: set[str] | None = None,
             exclude_documents: set[str] | None = None,
         ) -> tuple[str, str] | None:
-            excluded = accepted_fact_quotes | batch_used_quotes | (exclude or set())
-            for document in input.documents:
+            nonlocal fact_doc_index
+            excluded = (
+                accepted_fact_quotes
+                | batch_used_quotes
+                | failed_fact_quotes
+                | (exclude or set())
+            )
+            num_docs = len(input.documents)
+            for offset in range(num_docs):
+                doc_idx = (fact_doc_index + offset) % num_docs
+                document = input.documents[doc_idx]
                 if document.filename in (exclude_documents or set()):
                     continue
                 for quote in document_facts[document.filename]:
-                    if _normalize_text(quote) not in excluded:
-                        batch_used_quotes.add(_normalize_text(quote))
+                    norm = _normalize_text(quote)
+                    if norm not in excluded:
+                        batch_used_quotes.add(norm)
+                        fact_doc_index = (doc_idx + 1) % num_docs
+                        return document.filename, quote
+            # If all quotes from unfulfilled documents were tried, fallback to retry
+            fallback_excluded = accepted_fact_quotes | batch_used_quotes | (exclude or set())
+            for offset in range(num_docs):
+                doc_idx = (fact_doc_index + offset) % num_docs
+                document = input.documents[doc_idx]
+                if document.filename in (exclude_documents or set()):
+                    continue
+                for quote in document_facts[document.filename]:
+                    norm = _normalize_text(quote)
+                    if norm not in fallback_excluded:
+                        batch_used_quotes.add(norm)
+                        fact_doc_index = (doc_idx + 1) % num_docs
                         return document.filename, quote
             return None
 
         def reject(candidate: EvalCaseLLM, reason: str) -> None:
             rejection_counts[reason] = rejection_counts.get(reason, 0) + 1
+            if candidate.supporting_quote:
+                failed_fact_quotes.add(_normalize_text(candidate.supporting_quote))
+            for q in candidate.supporting_quotes.values():
+                failed_fact_quotes.add(_normalize_text(q))
             rejected_candidates.append(
                 {
                     "rejection_reason": reason,
