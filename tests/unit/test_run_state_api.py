@@ -5,6 +5,7 @@ import pytest
 from starlette.testclient import TestClient
 
 from forgeai.api.main import app
+from forgeai.settings import Settings
 
 
 @pytest.fixture
@@ -29,6 +30,32 @@ def test_public_build_config_uses_central_settings(client: TestClient, monkeypat
         "budget_tokens": 150000,
         "max_rounds": 2,
     }
+
+
+def test_archive_uses_persisted_status_instead_of_stage_inference(
+    client: TestClient, tmp_path: Path, monkeypatch
+):
+    from forgeai.api import main as api_main
+
+    run_id = "run_cancelled_archive"
+    run_dir = tmp_path / run_id
+    run_dir.mkdir()
+    (run_dir / "run_state.json").write_text(
+        json.dumps(
+            {
+                "run_id": run_id,
+                "status": "cancelled",
+                "stages": [{"name": "intake", "status": "done"}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(api_main, "get_settings", lambda: Settings(runs_dir=tmp_path))
+
+    response = client.get("/api/runs")
+
+    assert response.status_code == 200
+    assert response.json()[0]["status"] == "cancelled"
 
 
 def test_failed_run_state_contract(client: TestClient, tmp_path: Path, monkeypatch):
