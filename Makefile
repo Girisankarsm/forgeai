@@ -22,7 +22,7 @@ test-frontend:
 	cd web && npm test
 
 e2e:
-	cd web && npx playwright test
+	$(PYTHON) scripts/run_e2e.py
 
 build:
 	cd web && npm run build
@@ -34,8 +34,8 @@ pre-commit:
 	pre-commit run --all-files
 
 lint:
-	$(PYTHON) -m ruff check src/ tests/
-	$(PYTHON) -m ruff format --check src/ tests/
+	$(PYTHON) -m ruff check src/ tests/ scripts/
+	$(PYTHON) -m ruff format --check src/ tests/ scripts/
 	cd web && npm run lint
 
 type-check:
@@ -51,10 +51,10 @@ demo-c:
 	$(PYTHON) -m forgeai.cli.main build "Employee assistant that answers policy questions and refuses unsupported relocation allowance and legal dismissal advice." --docs demos/hostile/ --auto --run-id demo_c_hostile
 
 dev:
-	$(PYTHON) -m uvicorn forgeai.api.main:app --reload --port 8000 & cd web && npm run dev
+	./start.sh
 
 run-api:
-	$(PYTHON) -m uvicorn forgeai.api.main:app --reload --port 8000
+	$(PYTHON) -c 'import uvicorn; from forgeai.settings import get_settings; s = get_settings(); uvicorn.run("forgeai.api.main:app", host=s.api_host, port=s.api_port, reload=True)'
 
 run-ui:
 	cd web && npm run dev
