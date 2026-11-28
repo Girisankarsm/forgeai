@@ -230,9 +230,20 @@ class RunState(BaseModel):
     total_latency_ms: float = 0.0
     blocked: bool = False
     warn: bool = False
+    cancelled: bool = False
     interrupted: bool = False
     paused_at_checkpoint: bool = False
     approved: bool = False
-    status: str = "pending"
+    status: Literal[
+        "queued",
+        "running",
+        "paused",
+        "completed",
+        "completed_with_warnings",
+        "failed",
+        "cancelled",
+        "interrupted",
+    ] = "queued"
     failed_stage: str | None = None
+    failed_reason_code: str | None = None
     failed_reason: str | None = None

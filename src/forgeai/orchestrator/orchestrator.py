@@ -120,6 +120,8 @@ class Orchestrator:
         if self.resume and self._state_path.exists():
             try:
                 data = json.loads(self._state_path.read_text())
+                if data.get("status") == "pending":
+                    data["status"] = "queued"
                 state = RunState(**data)
                 # Mid-run crash / restart recovery:
                 has_interrupted = False
@@ -140,14 +142,19 @@ class Orchestrator:
         )
 
     def _save_state(self, state: RunState) -> None:
-        if state.blocked or any(s.status == StageStatus.FAILED for s in state.stages):
+        if state.cancelled:
+            state.status = "cancelled"
+        elif state.blocked or any(s.status == StageStatus.FAILED for s in state.stages):
             state.status = "failed"
             for s in state.stages:
                 if s.status == StageStatus.FAILED:
                     state.failed_stage = s.name
                     state.failed_reason = s.error or "Stage failed"
+                    state.failed_reason_code = "stage_failed"
                     break
-        elif state.stages and all(s.status in (StageStatus.DONE, StageStatus.SKIPPED) for s in state.stages):
+        elif state.stages and all(
+            s.status in (StageStatus.DONE, StageStatus.SKIPPED) for s in state.stages
+        ):
             state.status = "completed_with_warnings" if state.warn else "completed"
         elif state.paused_at_checkpoint:
             state.status = "paused"
@@ -156,7 +163,7 @@ class Orchestrator:
         elif any(s.status == StageStatus.RUNNING for s in state.stages):
             state.status = "running"
         else:
-            state.status = "pending"
+            state.status = "queued"
         self._state_path.write_text(state.model_dump_json(indent=2))
 
     def _stage_state(self, state: RunState, name: str) -> StageState:
@@ -188,6 +195,9 @@ class Orchestrator:
     async def run(self) -> AsyncIterator[PipelineEvent]:
         self.run_dir.mkdir(parents=True, exist_ok=True)
         state = self._load_state()
+        if state.status == "queued":
+            state.status = "running"
+            self._state_path.write_text(state.model_dump_json(indent=2))
 
         started = PipelineEvent("run_started", {"run_id": state.run_id})
         self._append_trace(started.event, started.data, timestamp=started.timestamp)
@@ -240,10 +250,22 @@ class Orchestrator:
             except Exception as exc:
                 ss.status = StageStatus.FAILED
                 ss.error = str(exc)
-                state.blocked = True
+                if (self.run_dir / "cancelled.flag").exists():
+                    state.cancelled = True
+                else:
+                    state.blocked = True
                 self._save_state(state)
                 log.exception("Stage %s failed: %s", stage_name, exc)
-                failed = PipelineEvent("stage_failed", {"stage": stage_name, "error": str(exc)})
+                failed_event = "run_cancelled" if state.cancelled else "stage_failed"
+                failed = PipelineEvent(
+                    failed_event,
+                    {
+                        "stage": stage_name,
+                        "error": str(exc),
+                        "status": state.status,
+                        "reason_code": "cancelled" if state.cancelled else "stage_failed",
+                    },
+                )
                 self._append_trace(failed.event, failed.data, timestamp=failed.timestamp)
                 yield failed
                 break
@@ -254,6 +276,10 @@ class Orchestrator:
                 "run_id": state.run_id,
                 "blocked": state.blocked,
                 "warn": state.warn,
+                "status": state.status,
+                "failed_stage": state.failed_stage,
+                "failed_reason_code": state.failed_reason_code,
+                "failed_reason": state.failed_reason,
             },
         )
         self._append_trace(finished.event, finished.data, timestamp=finished.timestamp)

@@ -1,7 +1,9 @@
 import json
 from pathlib import Path
-from starlette.testclient import TestClient
+
 import pytest
+from starlette.testclient import TestClient
+
 from forgeai.api.main import app
 
 
@@ -19,20 +21,33 @@ def test_failed_run_state_contract(client: TestClient, tmp_path: Path, monkeypat
 
     state = {
         "run_id": run_id,
+        "status": "failed",
+        "failed_stage": "eval_generator",
+        "failed_reason_code": "stage_failed",
+        "failed_reason": "Eval quality gates were not met: 16 valid cases.",
         "blocked": True,
         "stages": [
             {"name": "intake", "status": "done", "error": None},
             {"name": "groundability", "status": "done", "error": None},
             {"name": "generator", "status": "done", "error": None},
-            {"name": "eval_generator", "status": "failed", "error": "Eval quality gates were not met: 16 valid cases."},
+            {
+                "name": "eval_generator",
+                "status": "failed",
+                "error": "Eval quality gates were not met: 16 valid cases.",
+            },
             {"name": "optimizer", "status": "pending", "error": None},
         ],
     }
     (run_dir / "run_state.json").write_text(json.dumps(state), encoding="utf-8")
-    (run_dir / "agent_v0.json").write_text(json.dumps({"name": "HR Policy Agent"}), encoding="utf-8")
+    (run_dir / "agent_v0.json").write_text(
+        json.dumps({"name": "HR Policy Agent"}), encoding="utf-8"
+    )
 
     from forgeai.api import main as api_main
-    monkeypatch.setattr(api_main, "_run_path", lambda rid: run_dir if rid == run_id else tmp_path / rid)
+
+    monkeypatch.setattr(
+        api_main, "_run_path", lambda rid: run_dir if rid == run_id else tmp_path / rid
+    )
 
     res = client.get(f"/api/runs/{run_id}")
     assert res.status_code == 200
@@ -54,6 +69,7 @@ def test_completed_with_warnings_run_state(client: TestClient, tmp_path: Path, m
 
     state = {
         "run_id": run_id,
+        "status": "completed_with_warnings",
         "blocked": False,
         "warn": True,
         "stages": [
@@ -67,7 +83,10 @@ def test_completed_with_warnings_run_state(client: TestClient, tmp_path: Path, m
     (run_dir / "run_state.json").write_text(json.dumps(state), encoding="utf-8")
 
     from forgeai.api import main as api_main
-    monkeypatch.setattr(api_main, "_run_path", lambda rid: run_dir if rid == run_id else tmp_path / rid)
+
+    monkeypatch.setattr(
+        api_main, "_run_path", lambda rid: run_dir if rid == run_id else tmp_path / rid
+    )
 
     res = client.get(f"/api/runs/{run_id}")
     assert res.status_code == 200
@@ -83,6 +102,7 @@ def test_completed_run_state(client: TestClient, tmp_path: Path, monkeypatch):
 
     state = {
         "run_id": run_id,
+        "status": "completed",
         "blocked": False,
         "warn": False,
         "stages": [
@@ -96,9 +116,38 @@ def test_completed_run_state(client: TestClient, tmp_path: Path, monkeypatch):
     (run_dir / "run_state.json").write_text(json.dumps(state), encoding="utf-8")
 
     from forgeai.api import main as api_main
-    monkeypatch.setattr(api_main, "_run_path", lambda rid: run_dir if rid == run_id else tmp_path / rid)
+
+    monkeypatch.setattr(
+        api_main, "_run_path", lambda rid: run_dir if rid == run_id else tmp_path / rid
+    )
 
     res = client.get(f"/api/runs/{run_id}")
     assert res.status_code == 200
     data = res.json()
     assert data["status"] == "completed"
+
+
+def test_cancel_run_persists_terminal_status(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_id = "test_run_cancelled_101"
+    run_dir = tmp_path / run_id
+    run_dir.mkdir()
+    (run_dir / "run_state.json").write_text(
+        json.dumps({"run_id": run_id, "status": "running", "stages": []}),
+        encoding="utf-8",
+    )
+    from forgeai.api import main as api_main
+
+    monkeypatch.setattr(
+        api_main, "_run_path", lambda rid: run_dir if rid == run_id else tmp_path / rid
+    )
+
+    response = client.post(f"/api/runs/{run_id}/cancel")
+
+    assert response.status_code == 200
+    persisted = json.loads((run_dir / "run_state.json").read_text(encoding="utf-8"))
+    assert persisted["status"] == "cancelled"
+    assert persisted["cancelled"] is True
+    assert persisted["failed_reason_code"] == "user_cancelled"
+    assert client.get(f"/api/runs/{run_id}").json()["status"] == "cancelled"
