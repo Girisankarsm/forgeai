@@ -98,9 +98,7 @@ class GroundabilityGuardStage:
                 ]
                 return GroundabilityOutput(
                     summary=summary,
-                    updated_requirements=_apply_unsupported_topics(
-                        input.requirements, unsupported
-                    ),
+                    updated_requirements=_apply_unsupported_topics(input.requirements, unsupported),
                 )
             except (OSError, ValueError, TypeError) as exc:
                 log.warning("Cached groundability data is invalid and will be regenerated: %s", exc)

@@ -1,7 +1,7 @@
 """Eval Generator stage with strict Quality Gates and Deterministic Slot Planning.
 
 Quality gates:
-1. Deduplicate by Jaccard token overlap AND embedding cosine similarity (nomic-embed-text).
+1. Deduplicate by Jaccard token overlap AND embedding cosine similarity.
 2. Verify supporting quotes exist in the declared source document (fuzzy, threshold=0.85).
 3. Verify out-of-scope questions are NOT answerable from docs (retrieval check, ALWAYS run).
 4. Two-document gate: each quote verified with fuzzy match + character offsets stored;
@@ -667,9 +667,7 @@ def _plan_slots(
     # Fill the requested target without reducing any required slot quota.
     while len(slots) < target_count:
         docs_with_available_facts = [
-            name
-            for name in doc_names
-            if doc_pointers[name] < len(doc_facts.get(name, []))
+            name for name in doc_names if doc_pointers[name] < len(doc_facts.get(name, []))
         ]
         if not docs_with_available_facts:
             break
