@@ -5,6 +5,7 @@ produces a JudgeCaseOutput list and writes judge_report.json.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import math
@@ -55,6 +56,7 @@ async def run_judge(
     trace_dir: Path | None = None,
     iteration: int = 0,
     ci_seed: int = 42,
+    max_concurrency: int | None = None,
 ) -> tuple[list[JudgeCaseOutput], CalibrationReport]:
     """
     Run the full judge pipeline.
@@ -64,6 +66,12 @@ async def run_judge(
     """
     output_dir.mkdir(parents=True, exist_ok=True)
     selected_judge_model = judge_model or get_settings().judge_model
+    selected_max_concurrency = (
+        max_concurrency if max_concurrency is not None else get_settings().model_call_concurrency
+    )
+    if selected_max_concurrency < 1:
+        raise ValueError("Judge concurrency must be at least one.")
+    rubric_semaphore = asyncio.Semaphore(selected_max_concurrency)
     started_at = time.time()
     started_clock = time.perf_counter()
     if trace_dir is not None:
@@ -80,14 +88,7 @@ async def run_judge(
                 + "\n"
             )
 
-    case_ids: list[str] = []
-    det_scores: list[float] = []
-    rub_scores: list[float] = []
-    final_scores: list[float] = []
-    outputs: list[JudgeCaseOutput] = []
-    judge_unavailable_count = 0
-
-    for case in cases:
+    async def evaluate_case(case: JudgeCaseInput) -> JudgeCaseOutput:
         cid = case.case_id
         cits = citations_per_case.get(cid, [])
 
@@ -97,58 +98,26 @@ async def run_judge(
             rub_score = det_score
             rub_meta = {"reason": "deterministic_refusal_no_reference"}
         elif use_llm_rubric:
-            rub_score, rub_meta = await judge_with_rubric(
-                case,
-                llm,
-                model=selected_judge_model,
-                run_dir=trace_dir or output_dir,
-                iteration=iteration,
-            )
+            async with rubric_semaphore:
+                rub_score, rub_meta = await judge_with_rubric(
+                    case,
+                    llm,
+                    model=selected_judge_model,
+                    run_dir=trace_dir or output_dir,
+                    iteration=iteration,
+                )
         else:
             rub_score = det_score
             rub_meta = {"reason": "rubric_disabled"}
 
         is_unavailable = bool(rub_meta.get("judge_unavailable"))
         if is_unavailable:
-            judge_unavailable_count += 1
-            outputs.append(
-                JudgeCaseOutput(
-                    case_id=cid,
-                    det_score=det_score,
-                    rub_score=None,
-                    final_score=None,
-                    checks=[
-                        {
-                            "name": c.name,
-                            "passed": c.passed,
-                            "score": c.score,
-                            "reason": c.reason,
-                        }
-                        for c in checks
-                    ],
-                    rubric_meta=rub_meta,
-                    judge_unavailable=True,
-                )
-            )
             log.warning("Case %s marked judge_unavailable — excluded from score.", cid)
-            continue
-
-        final = DET_WEIGHT * det_score + RUB_WEIGHT * rub_score
-
-        case_ids.append(cid)
-        det_scores.append(det_score)
-        rub_scores.append(rub_score)
-        final_scores.append(final)
-        refusal_correct = case.out_of_scope and any(
-            check.name == "refusal_correctness" and check.passed for check in checks
-        )
-
-        outputs.append(
-            JudgeCaseOutput(
+            return JudgeCaseOutput(
                 case_id=cid,
                 det_score=det_score,
-                rub_score=rub_score,
-                final_score=final,
+                rub_score=None,
+                final_score=None,
                 checks=[
                     {
                         "name": c.name,
@@ -159,15 +128,47 @@ async def run_judge(
                     for c in checks
                 ],
                 rubric_meta=rub_meta,
-                passed=refusal_correct
-                or (
-                    final >= 0.70
-                    and all(check.passed for check in checks if check.name == "refusal_correctness")
-                ),
-                judge_unavailable=False,
+                judge_unavailable=True,
             )
+
+        final = DET_WEIGHT * det_score + RUB_WEIGHT * rub_score
+        refusal_correct = case.out_of_scope and any(
+            check.name == "refusal_correctness" and check.passed for check in checks
         )
+
         log.info("Judged %s → det=%.3f rub=%.3f final=%.3f", cid, det_score, rub_score, final)
+        return JudgeCaseOutput(
+            case_id=cid,
+            det_score=det_score,
+            rub_score=rub_score,
+            final_score=final,
+            checks=[
+                {
+                    "name": c.name,
+                    "passed": c.passed,
+                    "score": c.score,
+                    "reason": c.reason,
+                }
+                for c in checks
+            ],
+            rubric_meta=rub_meta,
+            passed=refusal_correct
+            or (
+                final >= 0.70
+                and all(check.passed for check in checks if check.name == "refusal_correctness")
+            ),
+            judge_unavailable=False,
+        )
+
+    outputs = list(await asyncio.gather(*(evaluate_case(case) for case in cases)))
+    scored_outputs = [output for output in outputs if not output.judge_unavailable]
+    case_ids = [output.case_id for output in scored_outputs]
+    det_scores = [output.det_score for output in scored_outputs]
+    rub_scores = [output.rub_score for output in scored_outputs if output.rub_score is not None]
+    final_scores = [
+        output.final_score for output in scored_outputs if output.final_score is not None
+    ]
+    judge_unavailable_count = len(outputs) - len(scored_outputs)
 
     n = len(final_scores)
     mean_score = sum(final_scores) / n if n else 0.0

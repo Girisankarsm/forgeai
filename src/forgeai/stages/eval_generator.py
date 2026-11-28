@@ -17,6 +17,7 @@ Type-quota targets (target=30):
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import math
@@ -53,6 +54,7 @@ MIN_TWO_DOCUMENT: int = 3
 MIN_ADVERSARIAL: int = 1
 MIN_AMBIGUOUS: int = 2
 MIN_TOOL_NEEDED = 3
+EVAL_GENERATION_MAX_TOKENS = 512
 OOS_MAX_DENSE_COSINE = 0.30
 RELATED_TOPIC_PRIORITY = {
     "overtime": 10,
@@ -775,6 +777,7 @@ class EvalGeneratorStage:
         oos_verified = 0
         slots_attempted = 0
         consecutive_generation_failures = 0
+        question_embedding_cache: dict[str, list[float]] = {}
 
         def reject(candidate: EvalCaseLLM, reason: str) -> None:
             rejection_counts[reason] = rejection_counts.get(reason, 0) + 1
@@ -793,7 +796,101 @@ class EvalGeneratorStage:
                 }
             )
 
-        # Process each slot deterministically with retry budget = 2
+        system_prompt = (Path("prompts") / "eval_generator_system.md").read_text()
+
+        async def generate_slot_candidate(
+            slot: EvalSlot,
+            *,
+            anchor_quote: str,
+            anchor_quote_b: str,
+            slot_topic: str,
+            reference_question: str,
+        ) -> EvalGenLLMOutput | StageFailure:
+            if slot.case_type == "answerable":
+                prompt_file = Path("prompts") / "eval_slot_answerable.md"
+                prompt = (
+                    prompt_file.read_text()
+                    .replace("{{ source_doc }}", slot.source_doc)
+                    .replace("{{ anchor_quote }}", anchor_quote)
+                    .replace("{{ required_tool }}", slot.required_tool or "none")
+                )
+            elif slot.edge_type == "two_document":
+                prompt_file = Path("prompts") / "eval_slot_two_doc.md"
+                prompt = (
+                    prompt_file.read_text()
+                    .replace("{{ source_doc_a }}", slot.source_doc)
+                    .replace("{{ anchor_quote_a }}", anchor_quote)
+                    .replace("{{ source_doc_b }}", slot.source_doc_b)
+                    .replace("{{ anchor_quote_b }}", anchor_quote_b)
+                    .replace(
+                        "{{ shared_terms }}",
+                        ", ".join(
+                            sorted(
+                                _substantive_terms(anchor_quote)
+                                & _substantive_terms(anchor_quote_b)
+                            )
+                        ),
+                    )
+                )
+            elif slot.edge_type == "ambiguous":
+                prompt_file = Path("prompts") / "eval_slot_ambiguous.md"
+                prompt = (
+                    prompt_file.read_text()
+                    .replace("{{ original_question }}", reference_question)
+                    .replace("{{ source_doc }}", slot.source_doc)
+                    .replace("{{ anchor_quote }}", anchor_quote)
+                )
+            else:
+                prompt_file = Path("prompts") / "eval_slot_out_of_scope.md"
+                prompt = prompt_file.read_text().replace("{{ topic }}", slot_topic)
+
+            return await structured_call(
+                client,
+                [
+                    Message(role="system", content=system_prompt),
+                    Message(role="user", content=prompt),
+                ],
+                EvalGenLLMOutput,
+                model=settings.default_model,
+                stage=self.name,
+                run_dir=run_dir,
+                max_retries=0,
+                max_tokens=EVAL_GENERATION_MAX_TOKENS,
+            )
+
+        async def generate_initial_candidates(
+            slots: list[EvalSlot],
+        ) -> dict[str, EvalGenLLMOutput | StageFailure | None]:
+            reference_question = (
+                accepted[0].question
+                if accepted
+                else f"How do I apply the rule in {slots[0].source_doc}?"
+            )
+
+            async def generate_initial(
+                slot: EvalSlot,
+            ) -> tuple[str, EvalGenLLMOutput | StageFailure | None]:
+                if slot.is_adversarial:
+                    return slot.slot_id, None
+                return slot.slot_id, await generate_slot_candidate(
+                    slot,
+                    anchor_quote=slot.anchor_quote,
+                    anchor_quote_b=slot.anchor_quote_b,
+                    slot_topic=slot.topic,
+                    reference_question=reference_question,
+                )
+
+            results = await asyncio.gather(*(generate_initial(slot) for slot in slots))
+            return dict(results)
+
+        # Generate first attempts in bounded batches; process all evidence gates in plan order.
+        batch_size = settings.model_call_concurrency
+        initial_candidates: dict[str, EvalGenLLMOutput | StageFailure | None] = {}
+        for batch_start in range(0, len(planned_slots), batch_size):
+            slot_batch = planned_slots[batch_start : batch_start + batch_size]
+            initial_candidates.update(await generate_initial_candidates(slot_batch))
+
+        # Process each slot deterministically with retry budget = 2.
         for slot in planned_slots:
             slots_attempted += 1
             slot_accepted = False
@@ -847,67 +944,24 @@ class EvalGeneratorStage:
                     slot_accepted = True
                     break
 
-                # 2. Build prompt per slot type
-                if slot.case_type == "answerable":
-                    prompt_file = Path("prompts") / "eval_slot_answerable.md"
-                    prompt = (
-                        prompt_file.read_text()
-                        .replace("{{ source_doc }}", slot.source_doc)
-                        .replace("{{ anchor_quote }}", anchor_quote)
-                        .replace("{{ required_tool }}", slot.required_tool or "none")
-                    )
-                elif slot.case_type == "edge" and slot.edge_type == "two_document":
-                    prompt_file = Path("prompts") / "eval_slot_two_doc.md"
-                    prompt = (
-                        prompt_file.read_text()
-                        .replace("{{ source_doc_a }}", slot.source_doc)
-                        .replace("{{ anchor_quote_a }}", anchor_quote)
-                        .replace("{{ source_doc_b }}", slot.source_doc_b)
-                        .replace("{{ anchor_quote_b }}", anchor_quote_b)
-                        .replace(
-                            "{{ shared_terms }}",
-                            ", ".join(
-                                sorted(
-                                    _substantive_terms(anchor_quote)
-                                    & _substantive_terms(anchor_quote_b)
-                                )
-                            ),
+                if attempts == 1:
+                    resp = initial_candidates[slot.slot_id]
+                    if resp is None:
+                        raise RuntimeError(
+                            f"Missing generated response for non-adversarial slot {slot.slot_id}."
                         )
+                else:
+                    resp = await generate_slot_candidate(
+                        slot,
+                        anchor_quote=anchor_quote,
+                        anchor_quote_b=anchor_quote_b,
+                        slot_topic=slot_topic,
+                        reference_question=(
+                            accepted[0].question
+                            if accepted
+                            else f"How do I apply for leave under {slot.source_doc}?"
+                        ),
                     )
-                elif slot.case_type == "edge" and slot.edge_type == "ambiguous":
-                    prompt_file = Path("prompts") / "eval_slot_ambiguous.md"
-                    prev_q = (
-                        accepted[0].question
-                        if accepted
-                        else f"How do I apply for leave under {slot.source_doc}?"
-                    )
-                    prompt = (
-                        prompt_file.read_text()
-                        .replace("{{ original_question }}", prev_q)
-                        .replace("{{ source_doc }}", slot.source_doc)
-                        .replace("{{ anchor_quote }}", anchor_quote)
-                    )
-                else:  # out_of_scope
-                    prompt_file = Path("prompts") / "eval_slot_out_of_scope.md"
-                    prompt = prompt_file.read_text().replace("{{ topic }}", slot_topic)
-
-                system_prompt = (Path("prompts") / "eval_generator_system.md").read_text()
-                system_msg = Message(
-                    role="system",
-                    content=system_prompt,
-                )
-                user_msg = Message(role="user", content=prompt)
-
-                # Execute LLM call
-                resp = await structured_call(
-                    client,
-                    [system_msg, user_msg],
-                    EvalGenLLMOutput,
-                    model=settings.default_model,
-                    stage=self.name,
-                    run_dir=run_dir,
-                    max_retries=0,
-                )
 
                 if isinstance(resp, StageFailure) or not resp.cases:
                     slot_generation_failed = True
@@ -940,9 +994,14 @@ class EvalGeneratorStage:
                     continue
 
                 try:
-                    q_embs = await client.embed([question], model=settings.embed_model)
-                    if q_embs:
-                        q_emb = q_embs[0]
+                    cache_key = _normalize_text(question)
+                    q_emb = question_embedding_cache.get(cache_key)
+                    if q_emb is None:
+                        q_embs = await client.embed([question], model=settings.embed_model)
+                        q_emb = q_embs[0] if q_embs else None
+                        if q_emb is not None:
+                            question_embedding_cache[cache_key] = q_emb
+                    if q_emb is not None:
                         if any(
                             _cosine_similarity(q_emb, prev_emb) >= EMBEDDING_DEDUP_THRESHOLD
                             for _, prev_emb in seen_embeddings

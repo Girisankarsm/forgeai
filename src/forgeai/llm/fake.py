@@ -57,6 +57,7 @@ class FakeLLMClient(LLMClient):
                 "messages": [m.model_dump() for m in messages],
                 "model": model,
                 "temperature": temperature,
+                "max_tokens": max_tokens,
                 "response_format": response_format,
                 "returned": content,
             }

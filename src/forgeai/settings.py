@@ -29,6 +29,7 @@ class Settings(BaseSettings):
     )
     max_retries: int = Field(default=2, ge=0, le=5)
     request_timeout: float = Field(default=300.0, gt=0)
+    model_call_concurrency: int = Field(default=3, ge=1, le=8)
 
     # Services
     api_host: str = Field(default="127.0.0.1")

@@ -1,5 +1,6 @@
 """Unit tests for GroundabilityGuardStage."""
 
+import asyncio
 from pathlib import Path
 
 import pytest
@@ -160,3 +161,56 @@ async def test_cached_groundability_reapplies_unsupported_requirements_idempoten
         "Unsupported requested topics: relocation allowance, legal advice on dismissals"
     ]
     assert second.updated_requirements == first.updated_requirements
+
+
+@pytest.mark.asyncio
+async def test_groundability_bounds_parallel_model_calls(tmp_path: Path):
+    class SlowLLM(FakeLLMClient):
+        active_calls = 0
+        max_active_calls = 0
+
+        async def complete(self, *args, **kwargs):
+            self.active_calls += 1
+            self.max_active_calls = max(self.max_active_calls, self.active_calls)
+            try:
+                await asyncio.sleep(0.01)
+                return await super().complete(*args, **kwargs)
+            finally:
+                self.active_calls -= 1
+
+    chunk = Chunk(
+        chunk_id="policy#1",
+        source_file="policy.txt",
+        text="Employees may request leave through the HR portal.",
+        span_start=0,
+        span_end=50,
+    )
+
+    class StaticRetriever:
+        async def retrieve(self, **kwargs):
+            return [RetrievedChunk(chunk=chunk, score=0.9)]
+
+    client = SlowLLM()
+    for _ in range(4):
+        client.enqueue_json({"status": "SUPPORTED", "rationale": "Supported by policy."})
+
+    requirements = Requirements(
+        scope="HR assistant",
+        audience="employees",
+        tone="helpful",
+        must_answer_topics=["leave", "pay", "benefits", "holidays"],
+    )
+    output = await GroundabilityGuardStage().run(
+        GroundabilityInput(requirements=requirements, retriever=StaticRetriever()),
+        run_dir=tmp_path,
+        client=client,
+        settings=Settings(max_retries=0, model_call_concurrency=2),
+    )
+
+    assert client.max_active_calls == 2
+    assert [topic.topic for topic in output.summary.topics] == [
+        "leave",
+        "pay",
+        "benefits",
+        "holidays",
+    ]
