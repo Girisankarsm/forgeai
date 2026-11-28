@@ -122,14 +122,9 @@ class AgentGeneratorStage:
             )
         )
 
+        system_prompt = (Path("prompts") / "agent_generator_system.md").read_text()
         messages = [
-            Message(
-                role="system",
-                content=(
-                    "You are the Agent Generator. Construct a declarative, robust, and safe "
-                    "AgentDefinition."
-                ),
-            ),
+            Message(role="system", content=system_prompt),
             Message(role="user", content=prompt_content),
         ]
 
