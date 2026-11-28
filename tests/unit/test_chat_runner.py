@@ -1,5 +1,7 @@
 """Unit tests for the generic ChatRunner."""
 
+import json
+
 import pytest
 
 from forgeai.core.models import (
@@ -234,6 +236,68 @@ async def test_chat_runner_answers_two_part_question_with_both_supporting_source
         "leave_policy.md",
         "leave_application.md",
     }
+
+
+@pytest.mark.asyncio
+async def test_chat_runner_answers_grade_b_vs_d_overtime_from_both_policies(tmp_path):
+    chunks = [
+        Chunk(
+            chunk_id="leave#overtime",
+            source_file="leave_policy.md",
+            text=(
+                "Grades A to C receive no cash overtime. Approved overtime becomes "
+                "TOIL at 1 hour per hour worked. Rates for grades D and above are in HR-102."
+            ),
+            span_start=0,
+            span_end=158,
+        ),
+        Chunk(
+            chunk_id="comp#overtime",
+            source_file="expense_and_compensation_policy.md",
+            text=(
+                "Grade D and above receive 1.5 times base hourly rate for weekday overtime "
+                "and 2 times for weekends and public holidays. Overtime must be approved "
+                "in advance. Grades A to C do not receive overtime pay."
+            ),
+            span_start=0,
+            span_end=196,
+        ),
+    ]
+    fake_llm = FakeLLMClient()
+    fake_llm.enqueue(
+        "Grade B receives approved TOIL at 1 hour per hour worked, not cash overtime. "
+        "Grade D receives 1.5 times the base rate on weekdays and 2 times on weekends and "
+        "public holidays, with advance manager approval."
+    )
+    runner = ChatRunner(
+        definition=AgentDefinition(
+            name="HR assistant",
+            system_prompt="Answer only from policy documents.",
+            retrieval=RetrievalConfig(top_k=2, hybrid_alpha=0.0),
+        ),
+        retriever=HybridRetriever(chunks),
+        client=fake_llm,
+        trace_dir=tmp_path,
+        trace_stage="optimizer_agent",
+        trace_iteration=2,
+        trace_case_id="overtime-case",
+    )
+
+    response = await runner.chat("How does overtime compensation differ for grade B and grade D?")
+
+    assert "grade b" in response.contract.answer.lower()
+    assert "grade d" in response.contract.answer.lower()
+    assert "1.5" in response.contract.answer
+    assert "2 times" in response.contract.answer
+    assert {citation.source_file for citation in response.contract.citations} == {
+        "leave_policy.md",
+        "expense_and_compensation_policy.md",
+    }
+    trace_row = json.loads((tmp_path / "trace.jsonl").read_text().splitlines()[0])
+    assert trace_row["stage"] == "optimizer_agent"
+    assert trace_row["iteration"] == 2
+    assert trace_row["case_id"] == "overtime-case"
+    assert trace_row["prompt_tokens"] > 0
 
 
 def test_citations_exclude_chunks_without_matching_numeric_facts():

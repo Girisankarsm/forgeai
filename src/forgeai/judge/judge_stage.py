@@ -102,6 +102,7 @@ async def run_judge(
                 llm,
                 model=selected_judge_model,
                 run_dir=trace_dir or output_dir,
+                iteration=iteration,
             )
         else:
             rub_score = det_score

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -12,7 +13,7 @@ from typing import TYPE_CHECKING
 from pydantic import BaseModel, Field
 
 from forgeai.core.models import AgentDefinition, CitationRef
-from forgeai.llm.base import Message
+from forgeai.llm.base import LLMResponse, Message
 from forgeai.retrieval.hybrid import RetrievedChunk
 from forgeai.settings import get_settings
 from forgeai.tools.registry import ToolRegistry, get_default_tool_registry
@@ -156,6 +157,10 @@ class ChatRunner:
         client: LLMClient,
         registry: ToolRegistry | None = None,
         model: str | None = None,
+        trace_dir: Path | None = None,
+        trace_stage: str = "chat",
+        trace_iteration: int | None = None,
+        trace_case_id: str | None = None,
     ) -> None:
         self.definition = definition
         self.retriever = retriever
@@ -163,6 +168,29 @@ class ChatRunner:
         self.registry = registry or get_default_tool_registry()
         self.model = model or get_settings().default_model
         self.history: list[Message] = []
+        self.trace_dir = trace_dir
+        self.trace_stage = trace_stage
+        self.trace_iteration = trace_iteration
+        self.trace_case_id = trace_case_id
+
+    def _record_model_response(self, response: LLMResponse) -> None:
+        if self.trace_dir is None:
+            return
+        entry: dict[str, str | int | float] = {
+            "ts": time.time(),
+            "stage": self.trace_stage,
+            "model": self.model,
+            "prompt_tokens": response.prompt_tokens,
+            "completion_tokens": response.completion_tokens,
+            "latency_ms": response.latency_ms,
+            "outcome": "ok",
+        }
+        if self.trace_iteration is not None:
+            entry["iteration"] = self.trace_iteration
+        if self.trace_case_id is not None:
+            entry["case_id"] = self.trace_case_id
+        with (self.trace_dir / "trace.jsonl").open("a", encoding="utf-8") as trace:
+            trace.write(json.dumps(entry) + "\n")
 
     @classmethod
     def from_file(
@@ -302,6 +330,7 @@ class ChatRunner:
             model=self.model,
             temperature=0.0,
         )
+        self._record_model_response(resp)
 
         answer_text = resp.content.strip()
         citations = _supporting_citations(answer_text, retrieved_chunks)
