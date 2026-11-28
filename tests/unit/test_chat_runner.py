@@ -300,3 +300,35 @@ async def test_greeting_and_prompt_injection_do_not_retrieve_or_use_tools(sample
     assert not injection.contract.tool_calls_made
     assert retriever.calls == 0
     assert fake_llm.calls == []
+
+
+@pytest.mark.asyncio
+async def test_low_dense_relevance_without_a_supported_span_becomes_a_short_refusal(
+    sample_agent_def: AgentDefinition,
+):
+    class LowRelevanceRetriever:
+        async def retrieve(self, **kwargs):
+            chunk = Chunk(
+                chunk_id="leave#1",
+                source_file="leave_policy.md",
+                text="Grade A employees may receive annual leave after approval.",
+                span_start=0,
+                span_end=59,
+            )
+            return [RetrievedChunk(chunk=chunk, score=0.95, dense_score=0.22)]
+
+    fake_llm = FakeLLMClient()
+    fake_llm.enqueue("The forecast says rain later today.")
+    runner = ChatRunner(
+        definition=sample_agent_def,
+        retriever=LowRelevanceRetriever(),
+        client=fake_llm,
+    )
+
+    response = await runner.chat("What will the weather be at the port?")
+
+    assert response.contract.refusal_flag
+    assert response.contract.answer == (
+        "I'm sorry, I can't answer that from the available documents."
+    )
+    assert response.contract.citations == []
