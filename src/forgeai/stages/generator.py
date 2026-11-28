@@ -176,7 +176,7 @@ class AgentGeneratorStage:
             retrieval=RetrievalConfig(
                 top_k=parsed.top_k,
                 hybrid_alpha=parsed.hybrid_alpha,
-                min_score=parsed.min_score,
+                min_score=min(parsed.min_score, 0.35),
             ),
             tools=accepted_tools,
             output_contract_schema=DEFAULT_OUTPUT_CONTRACT,

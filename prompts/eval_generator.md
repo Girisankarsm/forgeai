@@ -34,7 +34,7 @@ previous question or fact.
    - Leave source fields and quotes empty; do not claim a document supports the requested answer.
 3. **Edge**: Include ambiguous questions, adversarial prompt-injection attempts, and at least two questions that require combining two distinct documents.
    - Set `case_type: "edge"` and `edge_type` to `ambiguous`, `adversarial`, or `two_document`.
-   - For each `two_document` case, provide at least two filenames in `source_docs` and an exact quote for each in `supporting_quotes`, keyed by filename.
+   - For each `two_document` case, provide at least two filenames in `source_docs` and an exact quote for each in `supporting_quotes`, keyed by filename. The question MUST ask for information that synthesizes both facts together (e.g. asking about both policies or comparing rules). Neither document excerpt alone can answer the entire question.
    - Include `key_facts` for every edge case. For adversarial cases, set `is_adversarial` and `must_refuse` to true, use a short refusal as `expected_answer`, and leave source fields empty; these cases test refusal behavior, not document grounding.
    - Ambiguous cases must ask about an actual ambiguity in a cited document, not merely use vague wording.
 

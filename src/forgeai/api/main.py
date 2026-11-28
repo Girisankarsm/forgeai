@@ -19,6 +19,7 @@ from typing import Annotated, Any, cast
 
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, ValidationError
 from sse_starlette.sse import EventSourceResponse
 
@@ -83,9 +84,12 @@ async def _emit_event(
     )
 
 
-@app.get("/")
-async def root() -> dict[str, Any]:
-    """Root endpoint providing service status and API docs link."""
+@app.api_route("/", methods=["GET", "HEAD"])
+async def root(request: Request) -> Any:
+    """Root endpoint providing service status or redirecting browser to UI."""
+    accept = request.headers.get("accept", "")
+    if "text/html" in accept and "application/json" not in accept:
+        return RedirectResponse(url="http://localhost:5173", status_code=307)
     return {
         "status": "online",
         "service": "ForgeAI API",

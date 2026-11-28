@@ -312,7 +312,12 @@ async def _check_quote_necessity(
         prompt = (
             f"Question: {question}\n"
             f"Single fact from {filename}: {quote}\n\n"
-            "Task: Can this single fact alone fully and completely answer the question? "
+            "Task: Can this single fact alone fully and completely answer the question?\n"
+            "Instructions:\n"
+            "- If the question asks about multiple topics and this fact covers only one, "
+            "answer false.\n"
+            "- Only answer true if this single fact alone contains 100% of all required facts "
+            "to answer every part of the question.\n\n"
             'Respond ONLY with valid JSON: {"can_fully_answer": true or false, '
             '"explanation": "one sentence"}'
         )
@@ -395,19 +400,20 @@ class EvalGeneratorStage:
         rejection_counts: dict[str, int] = {}
         rejected_candidates: list[dict[str, object]] = []
         generation_failures: list[str] = []
-        planned_fact_quotes: set[str] = set()
+        accepted_fact_quotes: set[str] = set()
+        batch_used_quotes: set[str] = set()
 
         def pick_fact(
             exclude: set[str] | None = None,
             exclude_documents: set[str] | None = None,
         ) -> tuple[str, str] | None:
-            excluded = planned_fact_quotes | (exclude or set())
+            excluded = accepted_fact_quotes | batch_used_quotes | (exclude or set())
             for document in input.documents:
                 if document.filename in (exclude_documents or set()):
                     continue
                 for quote in document_facts[document.filename]:
                     if _normalize_text(quote) not in excluded:
-                        planned_fact_quotes.add(_normalize_text(quote))
+                        batch_used_quotes.add(_normalize_text(quote))
                         return document.filename, quote
             return None
 
@@ -464,17 +470,34 @@ class EvalGeneratorStage:
 
         for batch_no in range(1, settings.max_eval_batches + 1):
             batches_attempted = batch_no
+            batch_used_quotes.clear()
             request_count = EVAL_GENERATION_BATCH_SIZE
             type_counts, edge_counts = _counts(accepted)
             planned_counts = type_counts.copy()
             requested_counts = {name: 0 for name in target_type_counts}
             requested_case_types: list[str] = []
+
+            # Sort candidate categories by current progress ratio
+            candidate_categories = sorted(
+                target_type_counts,
+                key=lambda name: (
+                    planned_counts[name] / target_type_counts[name],
+                    list(target_type_counts).index(name),
+                ),
+            )
+            # When stalled on a category, rotate the candidate list
+            cat_offset = no_progress_batches % len(candidate_categories)
+            if cat_offset > 0:
+                candidate_categories = (
+                    candidate_categories[cat_offset:] + candidate_categories[:cat_offset]
+                )
+
             for _ in range(request_count):
                 case_type = min(
-                    target_type_counts,
+                    candidate_categories,
                     key=lambda name: (
                         planned_counts[name] / target_type_counts[name],
-                        list(target_type_counts).index(name),
+                        candidate_categories.index(name),
                     ),
                 )
                 requested_counts[case_type] += 1
@@ -491,15 +514,34 @@ class EvalGeneratorStage:
                     ("adversarial", MIN_ADVERSARIAL),
                 )
             }
-            edge_plan: list[str] = []
             planned_edge_counts = edge_counts.copy()
+            unfulfilled_edges = [
+                name
+                for name in ("two_document", "ambiguous", "adversarial")
+                if planned_edge_counts.get(name, 0)
+                < {
+                    "two_document": MIN_TWO_DOCUMENT,
+                    "ambiguous": MIN_AMBIGUOUS,
+                    "adversarial": MIN_ADVERSARIAL,
+                }[name]
+            ]
+            if not unfulfilled_edges:
+                unfulfilled_edges = ["two_document", "ambiguous", "adversarial"]
+
+            edge_offset = no_progress_batches % len(unfulfilled_edges)
+            if edge_offset > 0:
+                unfulfilled_edges = (
+                    unfulfilled_edges[edge_offset:] + unfulfilled_edges[:edge_offset]
+                )
+
+            edge_plan: list[str] = []
             for case_type in requested_case_types:
                 if case_type != "edge":
                     continue
                 edge_type = next(
                     (
                         name
-                        for name in ("two_document", "ambiguous", "adversarial")
+                        for name in unfulfilled_edges
                         if planned_edge_counts.get(name, 0)
                         < {
                             "two_document": MIN_TWO_DOCUMENT,
@@ -507,7 +549,7 @@ class EvalGeneratorStage:
                             "adversarial": MIN_ADVERSARIAL,
                         }[name]
                     ),
-                    "ambiguous",
+                    unfulfilled_edges[0],
                 )
                 edge_plan.append(edge_type)
                 planned_edge_counts[edge_type] = planned_edge_counts.get(edge_type, 0) + 1
@@ -527,7 +569,8 @@ class EvalGeneratorStage:
                             case_plan.append(
                                 f"{index}. edge/two_document; combine both facts, cite both "
                                 f"documents: [{first[0]}] {first[1]} AND "
-                                f"[{second[0]}] {second[1]}"
+                                f"[{second[0]}] {second[1]}. "
+                                "The question MUST require BOTH facts together."
                             )
                         else:
                             case_plan.append(f"{index}. edge/two_document")
@@ -546,12 +589,13 @@ class EvalGeneratorStage:
                                 for filename, facts in document_facts.items()
                                 for quote in facts
                                 if any(term in f" {quote.lower()} " for term in ambiguity_terms)
-                                and _normalize_text(quote) not in planned_fact_quotes
+                                and _normalize_text(quote)
+                                not in (accepted_fact_quotes | batch_used_quotes)
                             ),
                             None,
                         )
                         if ambiguous_quote:
-                            planned_fact_quotes.add(_normalize_text(ambiguous_quote[1]))
+                            batch_used_quotes.add(_normalize_text(ambiguous_quote[1]))
                             case_sources.append(ambiguous_quote)
                             case_plan.append(
                                 f"{index}. edge/ambiguous; ask about an ambiguity in this exact "
@@ -694,11 +738,11 @@ class EvalGeneratorStage:
                         continue
 
                     if input.retriever is not None:
-                        # Retrieve top chunks for question and confirm none supports an answer
+                        # Retrieve top chunk for question and confirm it does not support an answer
                         results = await input.retriever.retrieve(
                             query=question,
                             client=client,
-                            top_k=2,
+                            top_k=1,
                         )
                         chunk_supports = False
                         for r in results:
@@ -763,6 +807,7 @@ class EvalGeneratorStage:
                         reject(candidate, "answerable_quote_missing_or_invalid")
                         continue
                     quotes_verified += 1
+                    accepted_fact_quotes.add(_normalize_text(quote))
                     accepted.append(
                         EvalCase(
                             id=f"case-{len(accepted) + 1:03d}",
@@ -839,6 +884,8 @@ class EvalGeneratorStage:
                         reject(candidate, f"two_document_not_necessary_{necessity_reason}")
                         continue
                     quotes_verified += 2
+                    for q in quote_map.values():
+                        accepted_fact_quotes.add(_normalize_text(q))
                     sources = valid_sources[:2]
                     accepted.append(
                         EvalCase(
@@ -871,6 +918,7 @@ class EvalGeneratorStage:
                 sources = [source]
                 quote_map = {source: quote}
                 quotes_verified += 1
+                accepted_fact_quotes.add(_normalize_text(quote))
 
                 accepted.append(
                     EvalCase(

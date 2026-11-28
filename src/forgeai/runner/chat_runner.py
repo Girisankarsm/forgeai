@@ -229,7 +229,7 @@ class ChatRunner:
             client=self.client,
             top_k=retrieval_cfg.top_k,
             hybrid_alpha=retrieval_cfg.hybrid_alpha,
-            min_score=retrieval_cfg.min_score,
+            min_score=min(retrieval_cfg.min_score, 0.35),
         )
 
         citations: list[CitationRef] = []
