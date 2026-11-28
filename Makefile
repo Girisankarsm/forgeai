@@ -1,6 +1,6 @@
 PYTHON ?= .venv/bin/python
 
-.PHONY: setup start test lint type-check pre-commit all test-backend test-frontend demo-a demo-b demo-c dev run-api run-ui verify
+.PHONY: setup start test lint type-check pre-commit all test-backend test-frontend e2e build clean demo-a demo-b demo-c dev run-api run-ui verify
 
 verify:
 	FORGE_ENV=production $(PYTHON) scripts/verify.py
@@ -20,6 +20,18 @@ test-backend:
 
 test-frontend:
 	cd web && npm test
+
+e2e:
+	cd web && npx playwright test
+
+build:
+	cd web && npm run build
+
+clean:
+	rm -rf .pytest_cache .mypy_cache .ruff_cache .coverage htmlcov web/dist web/test-results web/playwright-report test-results playwright-report
+
+pre-commit:
+	pre-commit run --all-files
 
 lint:
 	$(PYTHON) -m ruff check src/ tests/
