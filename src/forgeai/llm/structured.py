@@ -28,10 +28,8 @@ log = structlog.get_logger(__name__)
 T = TypeVar("T", bound=BaseModel)
 
 _REPAIR_SYSTEM = (
-    "You are a JSON repair assistant. "
-    "Return ONLY valid JSON that conforms to the given schema. "
-    "No explanation, no markdown fences."
-)
+    Path(__file__).resolve().parents[3] / "prompts" / "structured_json_repair.md"
+).read_text(encoding="utf-8")
 
 
 def _write_trace(

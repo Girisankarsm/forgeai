@@ -85,14 +85,9 @@ class IntakeInterviewerStage:
             "{{ doc_profile }}", prof_summary
         )
 
+        system_prompt = (Path("prompts") / "intake_system.md").read_text()
         messages = [
-            Message(
-                role="system",
-                content=(
-                    "You are ForgeAI's Intake Interviewer. Analyze the brief and documentation "
-                    "profile and produce structured requirements and clarifying questions."
-                ),
-            ),
+            Message(role="system", content=system_prompt),
             Message(role="user", content=prompt_content),
         ]
 

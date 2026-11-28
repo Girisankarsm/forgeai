@@ -8,8 +8,16 @@ targeting specific fields of an AgentDefinition.
 from __future__ import annotations
 
 from collections import Counter
+from pathlib import Path
 
 from forgeai.core.models import AgentDefinition, FailureCategory, PatchOperation
+
+PROMPT_DIR = Path(__file__).resolve().parents[3] / "prompts"
+
+
+def _read_rule(filename: str) -> str:
+    return (PROMPT_DIR / filename).read_text(encoding="utf-8").split("\n", 1)[-1].strip()
+
 
 # Tune amounts
 _TOP_K_INCREMENT = 2
@@ -67,10 +75,7 @@ def generate_patches(
             PatchOperation(
                 op="add_prompt_rule",
                 path="system_prompt",
-                value=(
-                    "Always cite your sources. Never assert facts not found in the retrieved "
-                    "documents."
-                ),
+                value=_read_rule("optimizer_rule_hallucination.md"),
                 targets_failure_ids=failures_by_category[FailureCategory.HALLUCINATION],
                 rationale=(
                     f"Reduce hallucination rate ({counts[FailureCategory.HALLUCINATION]} case(s)): "
@@ -99,11 +104,9 @@ def generate_patches(
             PatchOperation(
                 op="tighten_refusal_policy",
                 path="refusal_policy",
-                value=(
-                    agent.refusal_policy
-                    + " Additionally: refuse any query that does not map directly to a supported "
-                    "topic."
-                ).strip(),
+                value=_read_rule("optimizer_rule_wrong_refusal.md").replace(
+                    "{{ refusal_policy }}", agent.refusal_policy
+                ),
                 targets_failure_ids=failures_by_category[FailureCategory.WRONG_REFUSAL],
                 rationale=(
                     f"Tighten refusal policy to fix {counts[FailureCategory.WRONG_REFUSAL]} "
@@ -118,10 +121,7 @@ def generate_patches(
             PatchOperation(
                 op="add_prompt_rule",
                 path="system_prompt",
-                value=(
-                    "When the question requires a calculation or current date, "
-                    "you MUST invoke the appropriate tool before answering."
-                ),
+                value=_read_rule("optimizer_rule_tool_error.md"),
                 targets_failure_ids=failures_by_category[FailureCategory.TOOL_ERROR],
                 rationale=(
                     f"Fix {counts[FailureCategory.TOOL_ERROR]} tool-call failure(s): "
@@ -136,10 +136,7 @@ def generate_patches(
             PatchOperation(
                 op="add_prompt_rule",
                 path="system_prompt",
-                value=(
-                    "Answer the question directly and completely using ONLY information "
-                    "from the retrieved documents. Do not rephrase or summarise inaccurately."
-                ),
+                value=_read_rule("optimizer_rule_prompt_defect.md"),
                 targets_failure_ids=failures_by_category[FailureCategory.PROMPT_DEFECT],
                 rationale=(
                     f"Address {counts[FailureCategory.PROMPT_DEFECT]} prompt-defect failure(s): "

@@ -18,6 +18,9 @@ log = logging.getLogger(__name__)
 RUBRIC_PROMPT_TEMPLATE = (
     Path(__file__).resolve().parents[3] / "prompts" / "judge_rubric.md"
 ).read_text(encoding="utf-8")
+JUDGE_SYSTEM_PROMPT = (
+    Path(__file__).resolve().parents[3] / "prompts" / "judge_system.md"
+).read_text(encoding="utf-8")
 
 
 class RubricScores(BaseModel):
@@ -89,10 +92,7 @@ async def judge_with_rubric(
             answer_order=template.format(candidate=candidate, reference=reference),
         )
         messages = [
-            Message(
-                role="system",
-                content="You are a strict, neutral evaluation judge. Return only valid JSON.",
-            ),
+            Message(role="system", content=JUDGE_SYSTEM_PROMPT),
             Message(role="user", content=prompt),
         ]
         started = time.perf_counter()
