@@ -34,8 +34,8 @@ interface TraceTelemetry {
 
 function summarizeTrace(value: unknown): TraceTelemetry {
   const events = jsonArray(value).filter(isJsonObject);
-  const starts = new Map<string, number>();
-  const ends = new Map<string, number>();
+  const starts = new Map<string, { stage: string; timestamp: number }>();
+  const stageDurations = new Map<string, number>();
   const stages: Record<string, StageTelemetry> = {};
   let tokensUsed = 0;
   let latencyMs = 0;
@@ -51,12 +51,22 @@ function summarizeTrace(value: unknown): TraceTelemetry {
     }
 
     const eventName = jsonString(event.event);
-    const stage = jsonString(event.stage, jsonString(data.stage));
-    if (eventName === "stage_started" && stage && timestamp > 0 && !starts.has(stage)) {
-      starts.set(stage, timestamp);
+    const rawStage = jsonString(event.stage, jsonString(data.stage));
+    const stage = rawStage === "optimizer_agent" ? "optimizer" : rawStage;
+    const iteration = jsonNumber(event.iteration, jsonNumber(data.iteration, -1));
+    const executionKey = `${stage}:${iteration >= 0 ? iteration : "single"}`;
+    if (eventName === "stage_started" && stage && timestamp > 0) {
+      starts.set(executionKey, { stage, timestamp });
     }
     if (eventName === "stage_done" && stage && timestamp > 0) {
-      ends.set(stage, timestamp);
+      const start = starts.get(executionKey);
+      if (start) {
+        stageDurations.set(
+          stage,
+          (stageDurations.get(stage) ?? 0) + (timestamp - start.timestamp) * 1000,
+        );
+        starts.delete(executionKey);
+      }
     }
 
     const promptTokens = jsonNumber(event.prompt_tokens, jsonNumber(data.prompt_tokens));
@@ -66,20 +76,25 @@ function summarizeTrace(value: unknown): TraceTelemetry {
     );
     const callTokens = promptTokens + completionTokens;
     const callLatency = jsonNumber(event.latency_ms, jsonNumber(data.latency_ms));
-    tokensUsed += callTokens;
-    latencyMs += callLatency;
-    if (stage && (callTokens > 0 || callLatency > 0)) {
-      const current = stages[stage] ?? { durationMs: 0, tokensUsed: 0 };
-      stages[stage] = { ...current, tokensUsed: current.tokensUsed + callTokens };
+    if (eventName !== "stage_done") {
+      tokensUsed += callTokens;
+      latencyMs += callLatency;
+      if (stage && (callTokens > 0 || callLatency > 0)) {
+        const current = stages[stage] ?? { durationMs: 0, tokensUsed: 0 };
+        stages[stage] = { ...current, tokensUsed: current.tokensUsed + callTokens };
+      }
     }
   }
 
-  for (const [stage, start] of starts) {
-    const end = ends.get(stage);
+  for (const [stage, durationMs] of stageDurations) {
+    const current = stages[stage] ?? { durationMs: 0, tokensUsed: 0 };
+    stages[stage] = { ...current, durationMs };
+  }
+  for (const { stage, timestamp } of starts.values()) {
     const current = stages[stage] ?? { durationMs: 0, tokensUsed: 0 };
     stages[stage] = {
       ...current,
-      durationMs: end === undefined ? Math.max(0, Date.now() - start * 1000) : (end - start) * 1000,
+      durationMs: current.durationMs + Math.max(0, Date.now() - timestamp * 1000),
     };
   }
 
