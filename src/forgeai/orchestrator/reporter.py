@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from forgeai.core.models import Scorecard
+from forgeai.settings import get_settings
 
 
 def generate_markdown_report(
@@ -18,10 +19,13 @@ def generate_markdown_report(
     scorecard: Scorecard | None = None,
     judge_data: dict[str, Any] | None = None,
     changelog_data: list[dict[str, Any]] | None = None,
-    builder_model: str = "llama3.1:8b",
-    judge_model: str = "qwen2.5:7b",
+    builder_model: str | None = None,
+    judge_model: str | None = None,
 ) -> str:
     """Generate an honest, brutalist Markdown report computed strictly from run artifacts."""
+    settings = get_settings()
+    builder_model = builder_model or settings.default_model
+    judge_model = judge_model or settings.judge_model
     lines: list[str] = [
         f"# FORGE/AI BUILD REPORT // {agent_name.upper()}",
         "",

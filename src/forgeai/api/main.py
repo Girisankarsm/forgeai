@@ -88,20 +88,33 @@ async def _emit_event(
 async def root(request: Request) -> Any:
     """Root endpoint providing service status or redirecting browser to UI."""
     accept = request.headers.get("accept", "")
+    web_base_url = get_settings().web_base_url
     if "text/html" in accept and "application/json" not in accept:
-        return RedirectResponse(url="http://localhost:5173", status_code=307)
+        return RedirectResponse(url=web_base_url, status_code=307)
     return {
         "status": "online",
         "service": "ForgeAI API",
         "docs": "/docs",
         "health": "/api/health",
-        "web_ui": "http://localhost:5173",
+        "web_ui": web_base_url,
     }
 
 
 @app.get("/api/health")
 async def health_check() -> dict[str, str]:
     return {"status": "ok", "version": "1.0.0"}
+
+
+@app.get("/api/config")
+async def public_config() -> dict[str, Any]:
+    settings = get_settings()
+    return {
+        "builder_model": settings.default_model,
+        "judge_model": settings.judge_model,
+        "available_models": settings.available_models,
+        "budget_tokens": settings.default_token_budget,
+        "max_rounds": settings.max_optimizer_iterations,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -184,24 +197,33 @@ async def list_runs() -> list[dict[str, Any]]:
 @app.post("/api/runs")
 async def create_run(
     brief: str = Form(...),
-    builder_model: str = Form("llama3.1:8b"),
-    judge_model: str = Form("qwen2.5:7b"),
-    budget_tokens: int = Form(200000),
-    max_rounds: int = Form(3),
+    builder_model: str | None = Form(None),
+    judge_model: str | None = Form(None),
+    budget_tokens: int | None = Form(None),
+    max_rounds: int | None = Form(None),
     review_requirements: bool = Form(False),
     files: Annotated[list[UploadFile] | None, File()] = None,
 ) -> dict[str, Any]:
     """Create a new run folder on disk and kick off real background execution."""
-    if not 1 <= max_rounds <= 3:
+    base_settings = get_settings()
+    selected_builder_model = builder_model or base_settings.default_model
+    selected_judge_model = judge_model or base_settings.judge_model
+    selected_budget = (
+        budget_tokens if budget_tokens is not None else base_settings.default_token_budget
+    )
+    selected_rounds = (
+        max_rounds if max_rounds is not None else base_settings.max_optimizer_iterations
+    )
+    if not 1 <= selected_rounds <= 3:
         raise HTTPException(status_code=422, detail="max_rounds must be between 1 and 3")
-    if budget_tokens < 1000:
+    if selected_budget < 1000:
         raise HTTPException(status_code=422, detail="Token budget must be at least 1,000.")
-    settings = get_settings()
-    settings = settings.model_copy(
+    settings = base_settings.model_copy(
         update={
-            "default_model": builder_model,
-            "judge_model": judge_model,
-            "max_optimizer_iterations": max_rounds,
+            "default_model": selected_builder_model,
+            "judge_model": selected_judge_model,
+            "max_optimizer_iterations": selected_rounds,
+            "default_token_budget": selected_budget,
         }
     )
     run_id = f"run_{int(time.time())}_{uuid.uuid4().hex[:6]}"
@@ -242,10 +264,10 @@ async def create_run(
     (run_dir / "run_config.json").write_text(
         json.dumps(
             {
-                "builder_model": builder_model,
-                "judge_model": judge_model,
-                "budget_tokens": budget_tokens,
-                "max_rounds": max_rounds,
+                "builder_model": selected_builder_model,
+                "judge_model": selected_judge_model,
+                "budget_tokens": selected_budget,
+                "max_rounds": selected_rounds,
                 "review_requirements": review_requirements,
             },
             indent=2,

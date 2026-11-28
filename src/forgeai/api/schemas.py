@@ -4,13 +4,17 @@ from __future__ import annotations
 
 from pydantic import BaseModel, Field
 
+from forgeai.settings import get_settings
+
 
 class BuildRequest(BaseModel):
     brief: str = Field(..., min_length=10, description="One-paragraph agent brief")
-    builder_model: str = Field(default="llama3.1:8b")
-    judge_model: str = Field(default="qwen2.5:7b")
-    budget_tokens: int = Field(default=200000, ge=1000)
-    max_rounds: int = Field(default=3, ge=1, le=3)
+    builder_model: str = Field(default_factory=lambda: get_settings().default_model)
+    judge_model: str = Field(default_factory=lambda: get_settings().judge_model)
+    budget_tokens: int = Field(default_factory=lambda: get_settings().default_token_budget, ge=1000)
+    max_rounds: int = Field(
+        default_factory=lambda: get_settings().max_optimizer_iterations, ge=1, le=3
+    )
     review_requirements: bool = Field(default=False)
 
 
