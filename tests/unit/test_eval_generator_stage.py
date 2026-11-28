@@ -298,7 +298,7 @@ async def test_eval_generator_fails_clearly_when_minimum_and_types_are_unmet(tmp
     failure = json.loads((tmp_path / "eval_generation_failure.json").read_text())
     assert failure["valid_case_count"] == 0
     assert failure["accepted_cases"] == []
-    assert failure["batches_attempted"] == 4
+    assert failure["batches_attempted"] == 8
     assert failure["stalled"] is True
     assert failure["rejection_counts"] == {
         "duplicate_question": 3,
@@ -334,6 +334,6 @@ async def test_eval_generator_stops_after_consecutive_model_failures(tmp_path: P
         )
 
     failure = json.loads((tmp_path / "eval_generation_failure.json").read_text())
-    assert failure["batches_attempted"] == 4
+    assert failure["batches_attempted"] == 8
     assert failure["stalled"] is True
     assert failure["generation_failures"]

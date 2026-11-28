@@ -32,7 +32,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 EVAL_GENERATION_BATCH_SIZE = 1
-MAX_STALLED_GENERATION_ATTEMPTS = 4
+MAX_STALLED_GENERATION_ATTEMPTS = 8
 
 
 class EvalCaseLLM(BaseModel):
@@ -292,6 +292,8 @@ class EvalGeneratorStage:
             ),
         )
 
+        global_oos_counter = 0
+
         for batch_no in range(1, settings.max_eval_batches + 1):
             batches_attempted = batch_no
             request_count = EVAL_GENERATION_BATCH_SIZE
@@ -398,10 +400,11 @@ class EvalGeneratorStage:
                 elif case_type == "out_of_scope":
                     topics = input.requirements.must_refuse_topics
                     topic = (
-                        topics[(type_counts["out_of_scope"] + out_of_scope_index) % len(topics)]
+                        topics[global_oos_counter % len(topics)]
                         if topics
                         else "unsupported advice"
                     )
+                    global_oos_counter += 1
                     out_of_scope_index += 1
                     case_plan.append(
                         f"{index}. out_of_scope; ask about must-refuse topic: {topic}; "
