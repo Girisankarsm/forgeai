@@ -88,6 +88,12 @@ _NUMERIC_FACT_PATTERN = re.compile(
     r"(?:days?|weeks?|months?|years?|hours?|times?|percent|%)\b",
     flags=re.IGNORECASE,
 )
+ABSOLUTE_RELEVANCE_THRESHOLD = 0.60
+_MODEL_REFUSAL_PATTERN = re.compile(
+    r"\b(i (?:cannot|can't|am unable to)|not enough information|"
+    r"not provided in (?:the )?documents?|cannot answer from)\b",
+    flags=re.IGNORECASE,
+)
 
 
 def _numeric_facts(text: str) -> set[str]:
@@ -229,7 +235,7 @@ class ChatRunner:
             client=self.client,
             top_k=retrieval_cfg.top_k,
             hybrid_alpha=retrieval_cfg.hybrid_alpha,
-            min_score=min(retrieval_cfg.min_score, 0.35),
+            min_score=retrieval_cfg.min_score,
         )
 
         citations: list[CitationRef] = []
@@ -294,14 +300,28 @@ class ChatRunner:
         )
 
         answer_text = resp.content.strip()
-        confidence = 0.95 if retrieved_chunks else 0.5
         citations = _supporting_citations(answer_text, retrieved_chunks)
+        best_dense_score = max(
+            (chunk.dense_score for chunk in retrieved_chunks if chunk.dense_score is not None),
+            default=None,
+        )
+        model_refused = bool(_MODEL_REFUSAL_PATTERN.search(answer_text))
+        unsupported_low_relevance = (
+            best_dense_score is not None
+            and best_dense_score <= ABSOLUTE_RELEVANCE_THRESHOLD
+            and not citations
+            and not tool_calls
+        )
+        if model_refused or unsupported_low_relevance:
+            answer_text = "I'm sorry, I can't answer that from the available documents."
+            citations = []
+        confidence = 0.95 if citations else 0.5
 
         contract = AgentOutputContract(
             answer=answer_text,
             citations=citations,
             confidence=confidence,
-            refusal_flag=False,
+            refusal_flag=model_refused or unsupported_low_relevance,
             tool_calls_made=tool_calls,
         )
 

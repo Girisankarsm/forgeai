@@ -25,6 +25,7 @@ class RetrievedChunk:
     score: float
     bm25_rank: int | None = None
     dense_rank: int | None = None
+    dense_score: float | None = None
 
     @property
     def citation(self) -> CitationRef:
@@ -108,6 +109,7 @@ class HybridRetriever:
         n_docs = len(self.chunks)
         bm25_ranks: dict[int, int] = {}
         dense_ranks: dict[int, int] = {}
+        dense_scores_by_index: dict[int, float] = {}
 
         # 1. BM25 ranking
         if self.bm25 is not None:
@@ -138,6 +140,7 @@ class HybridRetriever:
                     dense_scores = _cosine_similarity(q_vec, self.embeddings)
                     sorted_dense_indices = np.argsort(dense_scores)[::-1]
                     for rank, idx in enumerate(sorted_dense_indices, 1):
+                        dense_scores_by_index[int(idx)] = float(dense_scores[idx])
                         if dense_scores[idx] > 0.15:
                             dense_ranks[int(idx)] = rank
             except Exception:
@@ -172,6 +175,7 @@ class HybridRetriever:
                     score=float(norm_score),
                     bm25_rank=bm25_ranks.get(idx),
                     dense_rank=dense_ranks.get(idx),
+                    dense_score=dense_scores_by_index.get(idx),
                 )
             )
 
