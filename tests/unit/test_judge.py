@@ -41,6 +41,36 @@ def _citation(text: str, chunk_id: str = "c0") -> JudgeCitation:
     return JudgeCitation(chunk_id=chunk_id, text=text, source_file="policy.pdf")
 
 
+@pytest.mark.asyncio
+async def test_judge_trace_records_optimizer_iteration(tmp_path):
+    fake = FakeLLMClient()
+    rubric_output = {
+        "faithfulness": 9,
+        "completeness": 9,
+        "conciseness": 9,
+        "tone": 9,
+        "reasoning": "The answer matches the reference.",
+    }
+    fake.enqueue_json(rubric_output)
+    fake.enqueue_json(rubric_output)
+
+    await run_judge(
+        cases=[_case()],
+        citations_per_case={"c1": []},
+        llm=fake,
+        output_dir=tmp_path / "iteration_2",
+        trace_dir=tmp_path,
+        judge_model="judge",
+        iteration=2,
+    )
+
+    trace_rows = [json.loads(line) for line in (tmp_path / "trace.jsonl").read_text().splitlines()]
+    rubric_rows = [row for row in trace_rows if row.get("stage") == "judge"]
+    assert len(rubric_rows) == 2
+    assert [row["iteration"] for row in rubric_rows] == [2, 2]
+    assert all(row["prompt_tokens"] > 0 for row in rubric_rows)
+
+
 # ---------------------------------------------------------------------------
 # check_citation_grounding
 # ---------------------------------------------------------------------------

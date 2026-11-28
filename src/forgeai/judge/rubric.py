@@ -59,6 +59,7 @@ async def judge_with_rubric(
     *,
     model: str,
     run_dir: Path | None = None,
+    iteration: int = 0,
 ) -> tuple[float, dict[str, Any]]:
     """Score the candidate twice with order swapped and retain every raw response."""
     candidate = case.actual_answer or ""
@@ -111,6 +112,7 @@ async def judge_with_rubric(
                 trace_entry = {
                     "ts": time.time(),
                     "stage": "judge",
+                    "iteration": iteration,
                     "model": model,
                     "prompt_tokens": response.prompt_tokens,
                     "completion_tokens": response.completion_tokens,
@@ -131,6 +133,7 @@ async def judge_with_rubric(
                 trace_entry = {
                     "ts": time.time(),
                     "stage": "judge",
+                    "iteration": iteration,
                     "model": model,
                     "prompt_tokens": 0,
                     "completion_tokens": 0,

@@ -539,12 +539,6 @@ class Orchestrator:
             async def evaluate_agent(
                 definition: AgentDefinition,
             ) -> tuple[list[JudgeCaseInput], dict[str, list[JudgeCitation]]]:
-                runner = ChatRunner(
-                    definition=definition,
-                    retriever=retriever,
-                    client=self.llm,
-                    model=self.settings.default_model,
-                )
                 evaluated_cases: list[JudgeCaseInput] = []
                 citations_by_case: dict[str, list[JudgeCitation]] = {}
 
@@ -552,6 +546,16 @@ class Orchestrator:
                     case_id = case.get("id") or case.get("case_id") or f"case-{idx + 1:03d}"
                     question = case.get("question", "")
                     expected = case.get("expected_answer", "")
+                    runner = ChatRunner(
+                        definition=definition,
+                        retriever=retriever,
+                        client=self.llm,
+                        model=self.settings.default_model,
+                        trace_dir=self.run_dir,
+                        trace_stage="optimizer_agent",
+                        trace_iteration=definition.iteration,
+                        trace_case_id=case_id,
+                    )
                     must_refuse = bool(
                         case.get("must_refuse")
                         or case.get("is_out_of_scope")
@@ -575,7 +579,6 @@ class Orchestrator:
                     ]
                     citations_by_case[case_id] = judge_citations
 
-                    runner.reset()
                     response = await runner.chat(question)
                     cited_ids = {citation.chunk_id for citation in response.contract.citations}
                     citation_indices = [
