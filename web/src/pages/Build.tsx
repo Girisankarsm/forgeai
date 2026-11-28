@@ -99,7 +99,22 @@ export default function Build() {
   const navigate = useNavigate();
   const currentRunId = runId ?? "";
 
-  const { stages, logs, meter, alert, checkpoint, completed, failed, connected, runStatus, failedStage, failedReason } = useSSE(runId || null);
+  const {
+    stages,
+    logs,
+    meter,
+    alert,
+    checkpoint,
+    completed,
+    failed,
+    connected,
+    runStatus,
+    failedStage,
+    failedReasonCode,
+    failedReason,
+  } = useSSE(runId || null);
+  const cancelled = runStatus === "cancelled";
+  const interrupted = runStatus === "interrupted";
 
   const [selectedStage, setSelectedStage] = useState<string | null>(null);
   const [showCancelConfirm, setShowCancelConfirm] = useState(false);
@@ -226,6 +241,10 @@ export default function Build() {
             <span className="font-mono text-11 uppercase tracking-widest text-ink-soft">
               {failed
                 ? `STATUS: FAILED${failedStage ? ` (${failedStage.toUpperCase()})` : ""}`
+                : cancelled
+                  ? "STATUS: CANCELLED"
+                  : interrupted
+                    ? "STATUS: INTERRUPTED"
                 : completed
                 ? runStatus === "completed_with_warnings"
                   ? "STATUS: COMPLETED WITH WARNINGS"
@@ -236,13 +255,22 @@ export default function Build() {
             </span>
           </div>
           <h1 className="font-display font-black text-64 text-ink leading-tight tracking-tight">
-            {failed ? "Build Failed" : completed ? "Complete" : `Stage 0${activeStageIdx}: ${activeStage.label}`}
+            {failed
+              ? "Build Failed"
+              : cancelled
+                ? "Build Cancelled"
+                : interrupted
+                  ? "Build Interrupted"
+                  : completed
+                    ? "Complete"
+                    : `Stage 0${activeStageIdx}: ${activeStage.label}`}
           </h1>
           {failed && (
             <div className="mt-2 p-3 border-2 border-red-600 bg-red-50 text-red-900 font-mono text-12 max-w-2xl">
               <span className="font-bold uppercase tracking-wider block mb-1">
                 Failure in stage: {failedStage || "unknown"}
               </span>
+              <span className="block font-bold">Reason code: {failedReasonCode || "stage_failed"}</span>
               <p className="whitespace-pre-wrap">{failedReason || "A pipeline stage failed to pass gates."}</p>
             </div>
           )}
@@ -287,6 +315,10 @@ export default function Build() {
               className="py-3 px-6"
             >
               View Verdict →
+            </Button>
+          ) : cancelled || interrupted ? (
+            <Button variant="secondary" onClick={() => navigate("/brief")} className="py-3 px-6">
+              Start New Run
             </Button>
           ) : (
             <Button

@@ -42,6 +42,7 @@ export default function Diffs() {
   const [runInfo, setRunInfo] = useState<{
     status?: string;
     failed_stage?: string;
+    failed_reason_code?: string;
     failed_reason?: string;
   } | null>(null);
   const [retrying, setRetrying] = useState(false);
@@ -61,6 +62,7 @@ export default function Diffs() {
         setRunInfo({
           status: jsonString(data.status),
           failed_stage: jsonString(data.failed_stage),
+          failed_reason_code: jsonString(data.failed_reason_code),
           failed_reason: jsonString(data.failed_reason),
         });
       })
@@ -147,6 +149,7 @@ export default function Diffs() {
             Build Failed — Stage: {failedStage || "Unknown"}
           </h2>
           <div className="p-4 border-2 border-red-600 bg-red-50 text-red-900 font-mono text-12 text-left w-full whitespace-pre-wrap">
+            <strong className="block">Reason code: {runInfo.failed_reason_code || "stage_failed"}</strong>
             {runInfo.failed_reason || "The run failed before optimizer iterations could run."}
           </div>
           {retryError && (
@@ -200,6 +203,20 @@ export default function Diffs() {
 
   return (
     <div className="flex flex-col gap-12 py-4">
+      {runInfo?.status === "failed" && (
+        <section
+          role="alert"
+          className="border-2 border-red-600 bg-red-50 p-4 font-mono text-12 text-red-900"
+        >
+          <strong className="block uppercase">
+            Failed at {runInfo.failed_stage || "unknown stage"} ·{" "}
+            {runInfo.failed_reason_code || "stage_failed"}
+          </strong>
+          <p className="mt-2 whitespace-pre-wrap">
+            {runInfo.failed_reason || "The run failed before optimizer completion."}
+          </p>
+        </section>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-4 border-b-2 border-ink pb-6">
         <div className="flex items-center gap-3">
           <SourceBadge source="live" runId={runId} />

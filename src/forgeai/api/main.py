@@ -23,7 +23,7 @@ from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, ValidationError
 from sse_starlette.sse import EventSourceResponse
 
-from forgeai.core.models import AgentDefinition, Requirements
+from forgeai.core.models import AgentDefinition, Requirements, RunState
 from forgeai.llm.base import Message
 from forgeai.llm.guard import verify_llm_production_guard
 from forgeai.llm.ollama import OllamaClient
@@ -252,6 +252,11 @@ async def create_run(
         ),
         encoding="utf-8",
     )
+    run_state = RunState(run_id=run_id)
+    (run_dir / "run_state.json").write_text(
+        run_state.model_dump_json(indent=2),
+        encoding="utf-8",
+    )
 
     # Initialize LLM Client with guard
     llm = OllamaClient(
@@ -350,40 +355,31 @@ async def stream_events(
         if state_path.exists():
             state = json.loads(state_path.read_text(encoding="utf-8"))
             stage_states = state.get("stages", [])
-            is_terminal = bool(state.get("blocked")) or (
-                bool(stage_states) and all(stage.get("status") == "done" for stage in stage_states)
+            terminal_statuses = {
+                "completed",
+                "completed_with_warnings",
+                "failed",
+                "cancelled",
+                "interrupted",
+            }
+            is_terminal = (
+                state.get("status") in terminal_statuses
+                or bool(state.get("blocked"))
+                or (
+                    bool(stage_states)
+                    and all(stage.get("status") in ("done", "skipped") for stage in stage_states)
+                )
             )
             if is_terminal and (run_id not in _ACTIVE_TASKS or _ACTIVE_TASKS[run_id].done()):
-                # Compute canonical terminal status (mirrors get_run logic)
-                raw_stages_sse: list[dict[str, Any]] = state.get("stages", [])
-                has_failed_sse = state.get("blocked") or any(
-                    s.get("status") == "failed" for s in raw_stages_sse
-                )
-                has_warnings_sse = bool(state.get("warn"))
-                if has_failed_sse:
-                    terminal_status = "failed"
-                elif has_warnings_sse:
-                    terminal_status = "completed_with_warnings"
-                else:
-                    terminal_status = "completed"
-
-                # Also surface failed_stage + failed_reason
-                failed_stage_sse: str | None = None
-                failed_reason_sse: str | None = None
-                for s in raw_stages_sse:
-                    if s.get("status") == "failed":
-                        failed_stage_sse = s.get("name")
-                        failed_reason_sse = s.get("error") or "Stage failed"
-                        break
-
                 yield {
                     "id": str(time.time()),
                     "event": "run_finished",
                     "data": json.dumps(
                         {
-                            "status": terminal_status,
-                            "failed_stage": failed_stage_sse,
-                            "failed_reason": failed_reason_sse,
+                            "status": state.get("status", "interrupted"),
+                            "failed_stage": state.get("failed_stage"),
+                            "failed_reason_code": state.get("failed_reason_code"),
+                            "failed_reason": state.get("failed_reason"),
                         }
                     ),
                 }
@@ -406,7 +402,7 @@ async def stream_events(
                 log.warning("Discarding SSE event with invalid ID for %s", run_id)
                 continue
             yield item
-            if item.get("event") in ("run_finished", "complete"):
+            if item.get("event") in ("run_finished", "run_cancelled", "complete"):
                 break
 
     return EventSourceResponse(event_generator())
@@ -432,33 +428,10 @@ async def get_run(run_id: str) -> dict[str, Any]:
     files = [f.name for f in docs_dir.iterdir() if f.is_file()] if docs_dir.exists() else []
 
     raw_stages: list[dict[str, Any]] = state.get("stages", [])
-
-    # Canonical status derived from run_state.json — single source of truth
-    status = "pending"
-    failed_stage: str | None = None
-    failed_reason: str | None = None
-    has_warnings = bool(state.get("warn"))
-
-    if state.get("blocked") or any(s.get("status") == "failed" for s in raw_stages):
-        status = "failed"
-        # Find the first failed stage and its error message
-        for s in raw_stages:
-            if s.get("status") == "failed":
-                failed_stage = s.get("name")
-                failed_reason = s.get("error") or "Stage failed"
-                break
-    elif raw_stages and all(s.get("status") in ("done", "skipped") for s in raw_stages):
-        status = "completed_with_warnings" if has_warnings else "completed"
-    elif state.get("paused_at_checkpoint"):
-        status = "paused"
-    elif state.get("interrupted"):
-        status = "interrupted"
-    elif (
-        any(s.get("status") == "running" for s in raw_stages)
-        or run_id in _ACTIVE_TASKS
-        and not _ACTIVE_TASKS[run_id].done()
-    ):
-        status = "running"
+    status = state.get("status", "queued")
+    failed_stage = state.get("failed_stage")
+    failed_reason_code = state.get("failed_reason_code")
+    failed_reason = state.get("failed_reason")
 
     # Enrich the stages list with explicit statuses for the UI
     stages_out = [
@@ -506,6 +479,7 @@ async def get_run(run_id: str) -> dict[str, Any]:
         "files": files,
         "status": status,
         "failed_stage": failed_stage,
+        "failed_reason_code": failed_reason_code,
         "failed_reason": failed_reason,
         "agent_name": agent_name,
         "hasAgent": has_agent,
@@ -558,9 +532,35 @@ async def cancel_run(run_id: str) -> dict[str, str]:
         raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
 
     (run_dir / "cancelled.flag").write_text("cancelled", encoding="utf-8")
+    state_path = run_dir / "run_state.json"
+    if state_path.exists():
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+    else:
+        state = {"run_id": run_id, "stages": []}
+    for stage in state.get("stages", []):
+        if stage.get("status") == "running":
+            stage["status"] = "pending"
+    state.update(
+        {
+            "cancelled": True,
+            "status": "cancelled",
+            "failed_reason_code": "user_cancelled",
+            "failed_reason": "Run cancelled by user.",
+        }
+    )
+    state_path.write_text(json.dumps(state, indent=2), encoding="utf-8")
     if run_id in _ACTIVE_TASKS:
         _ACTIVE_TASKS[run_id].cancel()
-    await _emit_event(run_id, "run_cancelled", {"run_id": run_id})
+    await _emit_event(
+        run_id,
+        "run_cancelled",
+        {
+            "run_id": run_id,
+            "status": "cancelled",
+            "reason_code": "user_cancelled",
+            "message": "Run cancelled by user.",
+        },
+    )
     return {"status": "cancelled", "run_id": run_id}
 
 
@@ -593,6 +593,10 @@ async def retry_run_from_stage(run_id: str, from_stage: str | None = None) -> di
     # Reset state: clear blocked flag, reset the failed stage + all subsequent stages
     state["blocked"] = False
     state["warn"] = False
+    state["cancelled"] = False
+    state["status"] = "queued"
+    state["failed_reason_code"] = None
+    state["failed_reason"] = None
     found = False
     for s in stages:
         if s.get("name") == retry_from:
@@ -663,6 +667,14 @@ async def resume_run(run_id: str) -> dict[str, str]:
         raise HTTPException(status_code=409, detail="Run is already active.")
 
     (run_dir / "cancelled.flag").unlink(missing_ok=True)
+    state_path = run_dir / "run_state.json"
+    if state_path.exists():
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        state["cancelled"] = False
+        state["status"] = "queued"
+        state["failed_reason_code"] = None
+        state["failed_reason"] = None
+        state_path.write_text(json.dumps(state, indent=2), encoding="utf-8")
     config_path = run_dir / "run_config.json"
     config: dict[str, Any] = {}
     if config_path.exists():

@@ -48,14 +48,6 @@ const INITIAL_STAGES: StageBlock[] = [
   { id: "optimizer", label: "Judge & Optimizer", status: "pending" },
 ];
 
-const STAGE_ID_MAP: Record<string, string> = {
-  intake: "intake",
-  groundability: "groundability",
-  generator: "generator",
-  eval_generator: "eval_generator",
-  optimizer: "optimizer",
-};
-
 export function useSSE(runId: string | null) {
   const [stages, setStages] = useState<StageBlock[]>(INITIAL_STAGES);
   const [logs, setLogs] = useState<LogLine[]>([]);
@@ -73,54 +65,13 @@ export function useSSE(runId: string | null) {
   // Expose canonical status string and failure details from the API
   const [runStatus, setRunStatus] = useState<string>("pending");
   const [failedStage, setFailedStage] = useState<string | null>(null);
+  const [failedReasonCode, setFailedReasonCode] = useState<string | null>(null);
   const [failedReason, setFailedReason] = useState<string | null>(null);
   const [agentName, setAgentName] = useState<string | null>(null);
   const eventSourceRef = useRef<EventSource | null>(null);
 
   useEffect(() => {
     if (!runId) return;
-
-    // Pre-populate initial stages from disk / run status if available
-    fetch(`${API_BASE}/runs/${runId}`)
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: unknown) => {
-        if (!data || typeof data !== "object") return;
-        const d = data as Record<string, unknown>;
-
-        // Canonical status — single source of truth
-        const status = typeof d.status === "string" ? d.status : "pending";
-        setRunStatus(status);
-
-        if (typeof d.agent_name === "string" && d.agent_name) {
-          setAgentName(d.agent_name);
-        }
-
-        if (Array.isArray(d.stages)) {
-          setStages((prev) =>
-            prev.map((s) => {
-              const matched = (d.stages as Array<Record<string, unknown>>).find(
-                (item) => item.name === s.id,
-              );
-              if (matched && isStageStatus(matched.status)) {
-                return { ...s, status: matched.status as StageBlock["status"] };
-              }
-              return s;
-            }),
-          );
-        }
-
-        // Derive completed/failed from canonical status
-        if (status === "failed" || status === "blocked" || status === "cancelled") {
-          setFailed(true);
-          setCompleted(false);
-          if (typeof d.failed_stage === "string") setFailedStage(d.failed_stage);
-          if (typeof d.failed_reason === "string") setFailedReason(d.failed_reason);
-        } else if (status === "completed" || status === "completed_with_warnings") {
-          setCompleted(true);
-          setFailed(false);
-        }
-      })
-      .catch(() => {});
 
     const es = new EventSource(`${API_BASE}/runs/${runId}/events`);
     eventSourceRef.current = es;
@@ -144,36 +95,58 @@ export function useSSE(runId: string | null) {
       }
     };
 
-    const getStageId = (data: EventData): string | null => {
-      const stageKey =
-        typeof data.stage === "string"
-          ? data.stage
-          : typeof data.stage_id === "string"
-            ? data.stage_id
-            : null;
-      return stageKey ? STAGE_ID_MAP[stageKey] || stageKey : null;
+    const syncRunState = async () => {
+      const response = await fetch(`${API_BASE}/runs/${runId}`);
+      if (!response.ok) throw new Error(`Run status request failed (${response.status}).`);
+      const payload: unknown = await response.json();
+      if (!isEventData(payload)) return;
+      const status = typeof payload.status === "string" ? payload.status : "queued";
+      setRunStatus(status);
+      setFailed(status === "failed");
+      setCompleted(status === "completed" || status === "completed_with_warnings");
+      setFailedStage(typeof payload.failed_stage === "string" ? payload.failed_stage : null);
+      setFailedReasonCode(
+        typeof payload.failed_reason_code === "string" ? payload.failed_reason_code : null,
+      );
+      setFailedReason(typeof payload.failed_reason === "string" ? payload.failed_reason : null);
+      setAgentName(typeof payload.agent_name === "string" ? payload.agent_name : null);
+      const rawStages: unknown[] = Array.isArray(payload.stages) ? payload.stages : [];
+      if (rawStages.length > 0) {
+        setStages((previous) =>
+          previous.map((stage) => {
+            const matched = rawStages.find(
+              (item): item is Record<string, unknown> =>
+                isEventData(item) && item.name === stage.id,
+            );
+            if (!matched) return stage;
+            const serverStatus = matched.status;
+            const nextStatus =
+              serverStatus === "running"
+                ? "current"
+                : isStageStatus(serverStatus)
+                  ? serverStatus
+                  : stage.status;
+            return { ...stage, status: nextStatus };
+          }),
+        );
+      }
+    };
+
+    void syncRunState().catch((error: unknown) => {
+      console.warn("Could not load canonical run status:", error);
+    });
+
+    const refreshCanonicalState = () => {
+      void syncRunState().catch((error: unknown) => {
+        console.warn("Could not refresh canonical run status:", error);
+      });
     };
 
     // Stage Started event from Orchestrator
-    es.addEventListener("stage_started", (e: MessageEvent) => {
-      const data = parseData(e);
-      const targetId = getStageId(data);
-      setStages((prev) =>
-        prev.map((s) => {
-          if (s.id === targetId) return { ...s, status: "current" };
-          return s;
-        }),
-      );
-    });
+    es.addEventListener("stage_started", refreshCanonicalState);
 
     // Stage Done event from Orchestrator
-    es.addEventListener("stage_done", (e: MessageEvent) => {
-      const data = parseData(e);
-      const targetId = getStageId(data);
-      setStages((prev) =>
-        prev.map((s) => (s.id === targetId ? { ...s, status: "done" } : s)),
-      );
-    });
+    es.addEventListener("stage_done", refreshCanonicalState);
 
     // Stage Failed event from Orchestrator
     es.addEventListener("stage_failed", (e: MessageEvent) => {
@@ -184,11 +157,7 @@ export function useSSE(runId: string | null) {
           : typeof data.stage_id === "string"
             ? data.stage_id
             : "unknown";
-      const targetId = getStageId(data);
-      setStages((prev) =>
-        prev.map((s) => (s.id === targetId ? { ...s, status: "failed" } : s)),
-      );
-      setFailed(true);
+      refreshCanonicalState();
       setAlert({
         level: "error",
         title: `Stage ${stageKey} Failed`,
@@ -200,13 +169,7 @@ export function useSSE(runId: string | null) {
     });
 
     // Stage Skipped event from Orchestrator (hash caching)
-    es.addEventListener("stage_skipped", (e: MessageEvent) => {
-      const data = parseData(e);
-      const targetId = getStageId(data);
-      setStages((prev) =>
-        prev.map((s) => (s.id === targetId ? { ...s, status: "skipped" } : s)),
-      );
-    });
+    es.addEventListener("stage_skipped", refreshCanonicalState);
 
     // Checkpoint Paused event
     es.addEventListener("checkpoint_paused", (e: MessageEvent) => {
@@ -222,12 +185,9 @@ export function useSSE(runId: string | null) {
     // Legacy 'stage' event compatibility
     es.addEventListener("stage", (e: MessageEvent) => {
       const data = parseData(e);
-      const targetId = getStageId(data);
       const status = data.status;
-      if (targetId && isStageStatus(status)) {
-        setStages((prev) =>
-          prev.map((s) => (s.id === targetId ? { ...s, status } : s)),
-        );
+      if (isStageStatus(status)) {
+        refreshCanonicalState();
       }
     });
 
@@ -287,33 +247,13 @@ export function useSSE(runId: string | null) {
     });
 
     // Completion events
-    const handleFinished = (e: MessageEvent) => {
-      const data = parseData(e);
-      const status = typeof data.status === "string" ? data.status : "";
-      if (
-        status === "failed" ||
-        status === "blocked" ||
-        status === "cancelled" ||
-        data.blocked === true
-      ) {
-        setFailed(true);
-        setCompleted(false);
-        setRunStatus(status || "failed");
-        if (typeof data.failed_stage === "string") setFailedStage(data.failed_stage);
-        if (typeof data.failed_reason === "string") setFailedReason(data.failed_reason);
-      } else if (status === "completed_with_warnings") {
-        setCompleted(true);
-        setFailed(false);
-        setRunStatus("completed_with_warnings");
-      } else {
-        setCompleted(true);
-        setFailed(false);
-        setRunStatus("completed");
-      }
+    const handleFinished = () => {
+      refreshCanonicalState();
       es.close();
     };
 
     es.addEventListener("run_finished", handleFinished);
+    es.addEventListener("run_cancelled", handleFinished);
     es.addEventListener("complete", handleFinished);
 
     return () => {
@@ -321,5 +261,19 @@ export function useSSE(runId: string | null) {
     };
   }, [runId]);
 
-  return { stages, logs, meter, alert, checkpoint, completed, failed, connected, runStatus, failedStage, failedReason, agentName };
+  return {
+    stages,
+    logs,
+    meter,
+    alert,
+    checkpoint,
+    completed,
+    failed,
+    connected,
+    runStatus,
+    failedStage,
+    failedReasonCode,
+    failedReason,
+    agentName,
+  };
 }

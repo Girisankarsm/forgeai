@@ -152,6 +152,7 @@ export default function Verdict() {
   const [runInfo, setRunInfo] = useState<{
     status?: string;
     failed_stage?: string;
+    failed_reason_code?: string;
     failed_reason?: string;
     warn?: boolean;
   } | null>(null);
@@ -176,6 +177,7 @@ export default function Verdict() {
           setRunInfo({
             status: jsonString(data.status),
             failed_stage: jsonString(data.failed_stage),
+            failed_reason_code: jsonString(data.failed_reason_code),
             failed_reason: jsonString(data.failed_reason),
             warn: jsonBoolean(isJsonObject(data.state) ? data.state.warn : undefined),
           });
@@ -236,6 +238,7 @@ export default function Verdict() {
             Build Failed — Stage: {failedStage || "Unknown"}
           </h2>
           <div className="p-4 border-2 border-red-600 bg-red-50 text-red-900 font-mono text-12 text-left w-full whitespace-pre-wrap">
+            <strong className="block">Reason code: {runInfo.failed_reason_code || "stage_failed"}</strong>
             {runInfo.failed_reason || "A pipeline stage encountered an error."}
           </div>
           {retryError && (
@@ -267,6 +270,20 @@ export default function Verdict() {
               <Button variant="secondary">View Build Stream</Button>
             </Link>
           </div>
+        </div>
+      );
+    }
+
+    if (runInfo?.status === "cancelled" || runInfo?.status === "interrupted") {
+      return (
+        <div className="flex flex-col items-center justify-center py-20 gap-4 text-center">
+          <SourceBadge source="empty" runId={runId} />
+          <h2 className="font-display font-bold text-24 uppercase text-ink">
+            Run {runInfo.status}
+          </h2>
+          <p className="font-mono text-14 text-ink-soft">
+            This run did not complete evaluation.
+          </p>
         </div>
       );
     }
@@ -319,6 +336,20 @@ export default function Verdict() {
 
   return (
     <div className="flex flex-col gap-12 py-4">
+      {runInfo?.status === "failed" && (
+        <section
+          role="alert"
+          className="border-2 border-red-600 bg-red-50 p-4 font-mono text-12 text-red-900"
+        >
+          <strong className="block uppercase">
+            Failed at {runInfo.failed_stage || "unknown stage"} ·{" "}
+            {runInfo.failed_reason_code || "stage_failed"}
+          </strong>
+          <p className="mt-2 whitespace-pre-wrap">
+            {runInfo.failed_reason || "A pipeline stage encountered an error."}
+          </p>
+        </section>
+      )}
       {/* Top Banner */}
       <div className="flex flex-wrap items-center justify-between gap-4 border-b-2 border-ink pb-6">
         <div className="flex items-center gap-3">
