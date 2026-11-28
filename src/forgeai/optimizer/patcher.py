@@ -36,8 +36,13 @@ def generate_patches(
         return []
 
     counts: Counter[FailureCategory] = Counter(cat for _, cat in failures)
+    failures_by_category = {
+        category: [
+            case_id for case_id, failure_category in failures if failure_category == category
+        ]
+        for category in counts
+    }
     patches: list[PatchOperation] = []
-    failure_ids = [cid for cid, _ in failures]
 
     # --- RETRIEVAL_MISS ---
     if counts[FailureCategory.RETRIEVAL_MISS] > 0:
@@ -48,7 +53,7 @@ def generate_patches(
                     op="set_top_k",
                     path="retrieval.top_k",
                     value=new_top_k,
-                    targets_failure_ids=failure_ids,
+                    targets_failure_ids=failures_by_category[FailureCategory.RETRIEVAL_MISS],
                     rationale=(
                         f"Increase top_k from {agent.retrieval.top_k} to {new_top_k} "
                         f"to address {counts[FailureCategory.RETRIEVAL_MISS]} retrieval miss(es)."
@@ -66,7 +71,7 @@ def generate_patches(
                     "Always cite your sources. Never assert facts not found in the retrieved "
                     "documents."
                 ),
-                targets_failure_ids=failure_ids,
+                targets_failure_ids=failures_by_category[FailureCategory.HALLUCINATION],
                 rationale=(
                     f"Reduce hallucination rate ({counts[FailureCategory.HALLUCINATION]} case(s)): "
                     "require explicit citation in system prompt."
@@ -80,7 +85,7 @@ def generate_patches(
                     op="set_chunk_size",
                     path="chunking.size",
                     value=new_chunk_size,
-                    targets_failure_ids=failure_ids,
+                    targets_failure_ids=failures_by_category[FailureCategory.HALLUCINATION],
                     rationale=(
                         f"Reduce chunk size from {agent.chunking.size} to {new_chunk_size} "
                         "for more precise retrieval against hallucination-prone cases."
@@ -99,7 +104,7 @@ def generate_patches(
                     + " Additionally: refuse any query that does not map directly to a supported "
                     "topic."
                 ).strip(),
-                targets_failure_ids=failure_ids,
+                targets_failure_ids=failures_by_category[FailureCategory.WRONG_REFUSAL],
                 rationale=(
                     f"Tighten refusal policy to fix {counts[FailureCategory.WRONG_REFUSAL]} "
                     "wrong-refusal / missed-refusal failure(s)."
@@ -117,7 +122,7 @@ def generate_patches(
                     "When the question requires a calculation or current date, "
                     "you MUST invoke the appropriate tool before answering."
                 ),
-                targets_failure_ids=failure_ids,
+                targets_failure_ids=failures_by_category[FailureCategory.TOOL_ERROR],
                 rationale=(
                     f"Fix {counts[FailureCategory.TOOL_ERROR]} tool-call failure(s): "
                     "add mandatory tool-use instruction."
@@ -135,7 +140,7 @@ def generate_patches(
                     "Answer the question directly and completely using ONLY information "
                     "from the retrieved documents. Do not rephrase or summarise inaccurately."
                 ),
-                targets_failure_ids=failure_ids,
+                targets_failure_ids=failures_by_category[FailureCategory.PROMPT_DEFECT],
                 rationale=(
                     f"Address {counts[FailureCategory.PROMPT_DEFECT]} prompt-defect failure(s): "
                     "add explicit completeness instruction."
