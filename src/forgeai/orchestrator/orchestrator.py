@@ -494,17 +494,27 @@ class Orchestrator:
 
             eval_stage = EvalGeneratorStage()
             retriever = HybridRetriever.load(self.run_dir)
+            agent_path = self.run_dir / "agent_final.json"
+            agent = AgentDefinition.model_validate_json(agent_path.read_text())
             evalset = await eval_stage.run(
                 EvalGeneratorInput(
                     requirements=reqs,
                     documents=docs,
                     retriever=retriever,
                     target_count=self.settings.max_eval_cases,
+                    tool_names=[tool.name for tool in agent.tools],
                 ),
                 run_dir=self.run_dir,
                 client=self.llm,
                 settings=self.settings,
             )
+            if evalset.quality_stats.warning:
+                state.warn = True
+                self._save_state(state)
+                yield PipelineEvent(
+                    "log",
+                    {"msg": f"Eval quality warning: {evalset.quality_stats.warning}"},
+                )
             yield PipelineEvent("meter", {"stage": "eval_generator", "value": 1.0})
             yield PipelineEvent("log", {"msg": f"Generated {len(evalset.cases)} evaluation cases."})
 
