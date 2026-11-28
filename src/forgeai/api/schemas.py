@@ -9,8 +9,8 @@ class BuildRequest(BaseModel):
     brief: str = Field(..., min_length=10, description="One-paragraph agent brief")
     builder_model: str = Field(default="llama3.1:8b")
     judge_model: str = Field(default="qwen2.5:7b")
-    budget_tokens: int = Field(default=50000, ge=1000)
-    max_rounds: int = Field(default=3, ge=1, le=5)
+    budget_tokens: int = Field(default=200000, ge=1000)
+    max_rounds: int = Field(default=3, ge=1, le=3)
     review_requirements: bool = Field(default=False)
 
 

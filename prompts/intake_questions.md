@@ -19,3 +19,10 @@ Return JSON with:
 - `inferred_tone`: desired tone (e.g., formal, concise, advisory).
 - `candidate_must_answer`: list of primary topics explicitly covered.
 - `candidate_must_refuse`: list of primary topics that appear out of scope.
+
+Capture every concrete topic requested in the brief, including topics that may
+not be supported by the repository. Preserve specific wording (for example,
+"relocation allowance" or "legal advice on dismissals") rather than replacing
+it with a broad label. The groundability stage will verify evidence and move
+unsupported requests into `candidate_must_refuse`; do not assume a topic is
+supported merely because it appears in the brief.

@@ -80,9 +80,8 @@ async def test_all_paths_fail_returns_stage_failure():
 
 
 @pytest.mark.asyncio
-async def test_fallback_returned_when_all_fail():
+async def test_all_fail_does_not_return_success_shaped_fallback():
     fake = FakeLLMClient(default_content=BROKEN_JSON)
-    fallback = DummySchema(name="fallback", value=0)
     result = await structured_call(
         fake,
         MESSAGES,
@@ -90,10 +89,9 @@ async def test_fallback_returned_when_all_fail():
         model="fake",
         stage="test",
         max_retries=1,
-        fallback=fallback,
     )
-    assert isinstance(result, DummySchema)
-    assert result.name == "fallback"
+    assert isinstance(result, StageFailure)
+    assert result.raw_content == BROKEN_JSON[:500]
 
 
 @pytest.mark.asyncio
@@ -125,6 +123,21 @@ async def test_fake_llm_records_calls():
     await structured_call(fake, MESSAGES, DummySchema, model="mymodel", stage="s")
     assert len(fake.calls) >= 1
     assert fake.calls[0]["model"] == "mymodel"
+
+
+@pytest.mark.asyncio
+async def test_structured_call_passes_requested_temperature():
+    fake = FakeLLMClient()
+    fake.enqueue(VALID_JSON)
+    await structured_call(
+        fake,
+        MESSAGES,
+        DummySchema,
+        model="mymodel",
+        stage="temperature_test",
+        temperature=0.25,
+    )
+    assert fake.calls[0]["temperature"] == 0.25
 
 
 @pytest.mark.asyncio

@@ -31,7 +31,7 @@ export default function Brief() {
   const [fileWarnings, setFileWarnings] = useState<string[]>([]);
   const [builderModel, setBuilderModel] = useState("llama3.1:8b");
   const [judgeModel, setJudgeModel] = useState("qwen2.5:7b");
-  const [budgetTokens, setBudgetTokens] = useState(50000);
+  const [budgetTokens, setBudgetTokens] = useState(200000);
   const [maxRounds, setMaxRounds] = useState(3);
   const [reviewReqs, setReviewReqs] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -92,6 +92,17 @@ export default function Brief() {
         reviewRequirements: reviewReqs,
         files,
       });
+
+      // Show server-side duplicate file warnings before navigating
+      const skippedDuplicates = res.duplicate_files_skipped ?? [];
+      if (skippedDuplicates.length) {
+        setFileWarnings((prev) => [
+          ...prev,
+          ...skippedDuplicates.map(
+            (n: string) => `${n}: Duplicate skipped by server (same base document already ingested)`
+          ),
+        ]);
+      }
 
       navigate(`/build/${res.run_id}`);
     } catch (err) {
@@ -266,7 +277,7 @@ export default function Brief() {
             <input
               type="range"
               min={10000}
-              max={150000}
+              max={200000}
               step={5000}
               value={budgetTokens}
               onChange={(e) => setBudgetTokens(Number(e.target.value))}
@@ -281,7 +292,7 @@ export default function Brief() {
             <input
               type="range"
               min={1}
-              max={5}
+              max={3}
               step={1}
               value={maxRounds}
               onChange={(e) => setMaxRounds(Number(e.target.value))}

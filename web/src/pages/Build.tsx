@@ -1,31 +1,219 @@
-import { useState } from "react";
-import { useParams, useNavigate } from "react-router-dom";
+import { useState, useEffect } from "react";
+import { Link, useParams, useNavigate } from "react-router-dom";
 import { useSSE } from "../hooks/useSSE";
+import { API_BASE } from "../api/client";
 import Button from "../ui/Button";
 import HeatRail from "../ui/HeatRail";
 import LogPane from "../ui/LogPane";
 import Meter from "../ui/Meter";
 import Tag from "../ui/Tag";
+import {
+  fetchJson,
+  isJsonObject,
+  jsonArray,
+  jsonNumber,
+  jsonString,
+} from "../api/json";
+
+interface RequirementsSummary {
+  scope?: string;
+  must_answer_topics?: string[];
+}
+
+interface StageTelemetry {
+  durationMs: number;
+  tokensUsed: number;
+}
+
+interface TraceTelemetry {
+  tokensUsed: number;
+  latencyMs: number;
+  elapsedMs: number;
+  stages: Record<string, StageTelemetry>;
+}
+
+function summarizeTrace(value: unknown): TraceTelemetry {
+  const events = jsonArray(value).filter(isJsonObject);
+  const starts = new Map<string, number>();
+  const ends = new Map<string, number>();
+  const stages: Record<string, StageTelemetry> = {};
+  let tokensUsed = 0;
+  let latencyMs = 0;
+  let firstTimestamp = Number.POSITIVE_INFINITY;
+  let lastTimestamp = 0;
+
+  for (const event of events) {
+    const data = isJsonObject(event.data) ? event.data : {};
+    const timestamp = jsonNumber(event.timestamp, jsonNumber(event.ts, 0));
+    if (timestamp > 0) {
+      firstTimestamp = Math.min(firstTimestamp, timestamp);
+      lastTimestamp = Math.max(lastTimestamp, timestamp);
+    }
+
+    const eventName = jsonString(event.event);
+    const stage = jsonString(event.stage, jsonString(data.stage));
+    if (eventName === "stage_started" && stage && timestamp > 0 && !starts.has(stage)) {
+      starts.set(stage, timestamp);
+    }
+    if (eventName === "stage_done" && stage && timestamp > 0) {
+      ends.set(stage, timestamp);
+    }
+
+    const promptTokens = jsonNumber(event.prompt_tokens, jsonNumber(data.prompt_tokens));
+    const completionTokens = jsonNumber(
+      event.completion_tokens,
+      jsonNumber(data.completion_tokens),
+    );
+    const callTokens = promptTokens + completionTokens;
+    const callLatency = jsonNumber(event.latency_ms, jsonNumber(data.latency_ms));
+    tokensUsed += callTokens;
+    latencyMs += callLatency;
+    if (stage && (callTokens > 0 || callLatency > 0)) {
+      const current = stages[stage] ?? { durationMs: 0, tokensUsed: 0 };
+      stages[stage] = { ...current, tokensUsed: current.tokensUsed + callTokens };
+    }
+  }
+
+  for (const [stage, start] of starts) {
+    const end = ends.get(stage);
+    const current = stages[stage] ?? { durationMs: 0, tokensUsed: 0 };
+    stages[stage] = {
+      ...current,
+      durationMs: end === undefined ? Math.max(0, Date.now() - start * 1000) : (end - start) * 1000,
+    };
+  }
+
+  return {
+    tokensUsed,
+    latencyMs,
+    elapsedMs:
+      Number.isFinite(firstTimestamp) && lastTimestamp >= firstTimestamp
+        ? (lastTimestamp - firstTimestamp) * 1000
+        : 0,
+    stages,
+  };
+}
 
 export default function Build() {
   const { runId } = useParams<{ runId: string }>();
   const navigate = useNavigate();
-  const currentRunId = runId || "run_live_demo";
+  const currentRunId = runId ?? "";
 
-  const { stages, logs, meter, alert, completed, connected } = useSSE(runId || null);
+  const { stages, logs, meter, alert, checkpoint, completed, connected } = useSSE(runId || null);
 
   const [selectedStage, setSelectedStage] = useState<string | null>(null);
   const [showCancelConfirm, setShowCancelConfirm] = useState(false);
   const [showCheckpoint, setShowCheckpoint] = useState(false);
   const [reqApproved, setReqApproved] = useState(false);
+  const [approving, setApproving] = useState(false);
+  const [checkpointReqs, setCheckpointReqs] = useState<RequirementsSummary | null>(null);
+  const [traceTotals, setTraceTotals] = useState<TraceTelemetry | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
-  // Derive current stage
-  const activeStage = stages.find((s) => s.status === "current") || stages[0];
-  const activeStageIdx = stages.findIndex((s) => s.id === activeStage.id) + 1;
+  // Sync checkpoint data from SSE or API
+  useEffect(() => {
+    if (checkpoint?.requirements) {
+      setCheckpointReqs(checkpoint.requirements);
+      setShowCheckpoint(true);
+    }
+  }, [checkpoint]);
 
-  const handleCancel = () => {
-    navigate("/brief");
+  // Initial fetch on mount to hydrate state if page was refreshed
+  useEffect(() => {
+    if (!runId) return;
+    fetchJson(`${API_BASE}/runs/${runId}`)
+      .then((data) => {
+        if (isJsonObject(data)) {
+          setReqApproved(data.approved === true);
+          if (data.status === "paused") {
+            setShowCheckpoint(true);
+          }
+        }
+      })
+      .catch((err: unknown) => console.warn("Could not fetch run status:", err));
+  }, [runId]);
+
+  // Poll persisted telemetry so live and completed builds use the same source of truth.
+  useEffect(() => {
+    if (!runId) return;
+    let active = true;
+    const loadTrace = () => {
+      void fetchJson(`${API_BASE}/runs/${runId}/trace`)
+        .then((events) => {
+          if (active) setTraceTotals(summarizeTrace(events));
+        })
+        .catch((error: unknown) => {
+          if (active) console.warn("Could not load build telemetry:", error);
+        });
+    };
+    loadTrace();
+    const timer = completed ? undefined : window.setInterval(loadTrace, 2000);
+    return () => {
+      active = false;
+      if (timer !== undefined) window.clearInterval(timer);
+    };
+  }, [runId, completed]);
+
+  // Derive current stage with complete null-safety
+  const safeStages = Array.isArray(stages) && stages.length > 0 ? stages : [];
+  const activeStage = safeStages.find((s) => s.status === "current") || safeStages[0] || {
+    id: "intake",
+    label: "Intake",
+    status: "pending",
   };
+  const activeStageIdx = Math.max(1, safeStages.findIndex((s) => s.id === activeStage.id) + 1);
+
+  const handleCancel = async () => {
+    try {
+      const response = await fetch(`${API_BASE}/runs/${currentRunId}/cancel`, {
+        method: "POST",
+      });
+      if (!response.ok) throw new Error("The build could not be cancelled.");
+      navigate("/brief");
+    } catch (error) {
+      setActionError(
+        error instanceof Error ? error.message : "The build could not be cancelled. Retry.",
+      );
+    }
+  };
+
+  const handleApproveCheckpoint = async () => {
+    if (!checkpoint?.paused && !showCheckpoint) return;
+    setApproving(true);
+    setActionError(null);
+    try {
+      if (runId) {
+        const response = await fetch(`${API_BASE}/runs/${runId}/approve`, {
+          method: "POST",
+        });
+        if (!response.ok) throw new Error("The checkpoint is not waiting for approval.");
+        setReqApproved(true);
+        setShowCheckpoint(false);
+      }
+    } catch (err) {
+      setActionError(
+        err instanceof Error ? err.message : "Could not approve the checkpoint. Retry.",
+      );
+    } finally {
+      setApproving(false);
+    }
+  };
+
+  if (!runId) {
+    return (
+      <div className="flex flex-col items-center justify-center gap-4 py-20 text-center">
+        <Tag label="NO ACTIVE RUN" variant="outline" />
+        <h1 className="font-display font-bold text-24 uppercase text-ink">Build Queue Empty</h1>
+        <p className="max-w-md font-mono text-14 text-ink-soft">
+          Start a build or select an existing run from the Archive to inspect its progress.
+        </p>
+        <div className="flex gap-3">
+          <Link to="/brief"><Button variant="primary">Start a Build</Button></Link>
+          <Link to="/archive"><Button variant="secondary">Open Archive</Button></Link>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-8 py-4">
@@ -39,7 +227,7 @@ export default function Build() {
             </span>
           </div>
           <h1 className="font-display font-black text-64 text-ink leading-tight tracking-tight">
-            Stage 0{activeStageIdx}: {activeStage.label}
+            {completed ? "Complete" : `Stage 0${activeStageIdx}: ${activeStage.label}`}
           </h1>
         </div>
 
@@ -78,7 +266,13 @@ export default function Build() {
               <Button variant="secondary" size="sm" onClick={() => setShowCancelConfirm(false)}>
                 Resume
               </Button>
-              <Button variant="primary" size="sm" onClick={handleCancel}>
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => {
+                  void handleCancel();
+                }}
+              >
                 Confirm Abort
               </Button>
             </div>
@@ -91,7 +285,7 @@ export default function Build() {
         <span className="font-mono font-bold text-11 uppercase tracking-widest text-ink-soft">
           Pipeline Progress
         </span>
-        <HeatRail stages={stages} onStageClick={(id) => setSelectedStage(id)} />
+        <HeatRail stages={safeStages} onStageClick={(id) => setSelectedStage(id)} />
       </div>
 
       {/* Stage Details Inspection Drawer / Box */}
@@ -149,39 +343,54 @@ export default function Build() {
 
             <Meter
               label="Token Usage"
-              value={meter.tokensUsed}
-              max={meter.tokensBudget}
-              warnThreshold={meter.tokensBudget * 0.85}
+              value={traceTotals ? traceTotals.tokensUsed : meter.tokensUsed}
+              max={meter.tokensBudget || 200000}
+              warnThreshold={(meter.tokensBudget || 200000) * 0.85}
             />
 
             <div className="flex justify-between font-mono text-11 uppercase tracking-widest border-t border-ink pt-3 mt-1">
               <span className="text-ink-soft">Latency</span>
               <span className="font-bold text-ink">
-                {(meter.latencyMs / 1000).toFixed(1)}s
+                {((traceTotals ? traceTotals.latencyMs : meter.latencyMs) / 1000).toFixed(1)}s
               </span>
             </div>
 
             <div className="flex justify-between font-mono text-11 uppercase tracking-widest border-t border-ink pt-3">
               <span className="text-ink-soft">Cost Est.</span>
-              <span className="font-bold text-ink">${meter.costUsd.toFixed(3)}</span>
+              <span className="font-bold text-ink">
+                {meter.costUsd > 0 ? `$${meter.costUsd.toFixed(3)}` : "n/a (local model)"}
+              </span>
             </div>
+            <div className="flex justify-between font-mono text-11 uppercase tracking-widest border-t border-ink pt-3">
+              <span className="text-ink-soft">Elapsed</span>
+              <span className="font-bold text-ink">
+                {((traceTotals?.elapsedMs ?? 0) / 1000).toFixed(1)}s
+              </span>
+            </div>
+            {traceTotals &&
+              Object.entries(traceTotals.stages).map(([stage, metrics]) => (
+                <div
+                  key={stage}
+                  className="flex justify-between gap-2 font-mono text-10 border-t border-ink pt-2"
+                >
+                  <span className="text-ink-soft">{stage}</span>
+                  <span className="font-bold text-ink">
+                    {(metrics.durationMs / 1000).toFixed(1)}s · {metrics.tokensUsed} tokens
+                  </span>
+                </div>
+              ))}
           </div>
 
           {/* Intake Interviewer Box */}
           <div className="border-2 border-ink p-6 bg-surface flex flex-col gap-4 shadow-hard">
             <div className="flex justify-between items-center">
               <span className="font-mono font-bold text-11 uppercase tracking-widest text-ink">
-                Intake Clarifications
+                Intake Notes
               </span>
-              <Tag label="AUTO" variant="default" />
             </div>
-            <p className="font-mono text-11 text-ink-soft">
-              Clarifications were answered automatically using documented defaults.
-            </p>
             <div className="border border-ink p-3 bg-paper font-mono text-11 flex flex-col gap-2">
-              <span className="font-bold text-ink">Q1: Desired tone and audience?</span>
-              <span className="text-ink-soft">
-                Answered via default: Professional, for internal technical staff.
+              <span role="status" className="text-ink-soft">
+                No intake interview transcript was recorded for this run.
               </span>
             </div>
           </div>
@@ -194,27 +403,53 @@ export default function Build() {
             <p className="font-mono text-11 text-ink-soft">
               {reqApproved
                 ? "✓ Requirements approved by human reviewer."
+                : (checkpoint?.paused || showCheckpoint)
+                ? "⏸ Paused at checkpoint. Review synthesized requirements and approve to continue."
                 : "Human review enabled. Review synthesized topics before agent generation."}
             </p>
 
-            {!reqApproved && (
-              <div className="flex gap-2">
-                <Button
-                  size="sm"
-                  variant="primary"
-                  onClick={() => setReqApproved(true)}
-                  className="flex-1"
-                >
-                  Approve
-                </Button>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => setShowCheckpoint(!showCheckpoint)}
-                >
-                  Inspect
-                </Button>
+            {/* Checkpoint Requirements Details Drawer */}
+            {checkpointReqs && showCheckpoint && (
+              <div className="border border-ink p-3 bg-paper font-mono text-11 flex flex-col gap-2">
+                <span className="font-bold text-ink uppercase">Synthesized Scope:</span>
+                <span className="text-ink-soft">{checkpointReqs.scope || "Requirements"}</span>
+                <span className="font-bold text-ink uppercase mt-1">Must Answer Topics:</span>
+                <ul className="list-disc pl-4 text-ink-soft">
+                  {(checkpointReqs.must_answer_topics || []).map((t, idx) => (
+                    <li key={idx}>{t}</li>
+                  ))}
+                </ul>
               </div>
+            )}
+
+            {!reqApproved && (checkpoint?.paused || showCheckpoint) && (
+              <>
+                <div className="flex gap-2">
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    onClick={() => {
+                      void handleApproveCheckpoint();
+                    }}
+                    disabled={approving}
+                    className="flex-1"
+                  >
+                    {approving ? "Approving..." : "Approve & Resume"}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => setShowCheckpoint(!showCheckpoint)}
+                  >
+                    {showCheckpoint ? "Collapse" : "Inspect"}
+                  </Button>
+                </div>
+                {actionError && (
+                  <div role="alert" className="border-2 border-ink p-3 font-mono text-11 text-ember-text">
+                    {actionError}
+                  </div>
+                )}
+              </>
             )}
           </div>
         </div>

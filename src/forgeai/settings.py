@@ -19,12 +19,14 @@ class Settings(BaseSettings):
     judge_model: str = Field(default="qwen2.5:7b")
     embed_model: str = Field(default="nomic-embed-text")
     max_retries: int = Field(default=2, ge=0, le=5)
-    request_timeout: float = Field(default=60.0, gt=0)
+    request_timeout: float = Field(default=300.0, gt=0)
 
     # Pipeline
     runs_dir: Path = Field(default=Path("runs"))
-    max_eval_cases: int = Field(default=30, ge=5)
-    max_optimizer_iterations: int = Field(default=3, ge=1, le=5)
+    max_eval_cases: int = Field(default=30, ge=20)
+    min_eval_cases: int = Field(default=20, ge=20)
+    max_eval_batches: int = Field(default=60, ge=1, le=100)
+    max_optimizer_iterations: int = Field(default=3, ge=1, le=3)
     improvement_threshold: float = Field(default=0.01, ge=0.0)
 
     # Logging

@@ -1,5 +1,8 @@
 """Tests for the M7 Critic + Optimizer sub-system."""
+
 from __future__ import annotations
+
+from dataclasses import replace
 
 import pytest
 
@@ -8,15 +11,17 @@ from forgeai.core.models import (
     FailureCategory,
     PatchOperation,
 )
-from forgeai.judge.types import JudgeCaseOutput, JudgeCitation, JudgeCaseInput
+from forgeai.judge.types import JudgeCaseInput, JudgeCaseOutput
+from forgeai.llm.fake import FakeLLMClient
 from forgeai.optimizer.applicator import apply_patches
 from forgeai.optimizer.classifier import classify_failure
+from forgeai.optimizer.loop import run_optimizer
 from forgeai.optimizer.patcher import generate_patches
-
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
 
 def _agent(**kwargs) -> AgentDefinition:
     defaults = dict(
@@ -47,16 +52,37 @@ def _checks(
     tool_call_correctness: bool = True,
 ) -> list[dict]:
     return [
-        {"name": "citation_grounding", "passed": citation_grounding, "score": 1.0 if citation_grounding else 0.0, "reason": ""},
-        {"name": "key_fact_match", "passed": key_fact_match, "score": 1.0 if key_fact_match else 0.0, "reason": ""},
-        {"name": "refusal_correctness", "passed": refusal_correctness, "score": 1.0 if refusal_correctness else 0.0, "reason": ""},
-        {"name": "tool_call_correctness", "passed": tool_call_correctness, "score": 1.0 if tool_call_correctness else 0.0, "reason": ""},
+        {
+            "name": "citation_grounding",
+            "passed": citation_grounding,
+            "score": 1.0 if citation_grounding else 0.0,
+            "reason": "",
+        },
+        {
+            "name": "key_fact_match",
+            "passed": key_fact_match,
+            "score": 1.0 if key_fact_match else 0.0,
+            "reason": "",
+        },
+        {
+            "name": "refusal_correctness",
+            "passed": refusal_correctness,
+            "score": 1.0 if refusal_correctness else 0.0,
+            "reason": "",
+        },
+        {
+            "name": "tool_call_correctness",
+            "passed": tool_call_correctness,
+            "score": 1.0 if tool_call_correctness else 0.0,
+            "reason": "",
+        },
     ]
 
 
 # ---------------------------------------------------------------------------
 # Classifier tests
 # ---------------------------------------------------------------------------
+
 
 class TestClassifier:
     def test_wrong_refusal_takes_priority(self):
@@ -85,6 +111,7 @@ class TestClassifier:
 # Patcher tests
 # ---------------------------------------------------------------------------
 
+
 class TestPatcher:
     def test_retrieval_miss_increases_top_k(self):
         agent = _agent()
@@ -96,7 +123,6 @@ class TestPatcher:
         assert top_k_patch.value > agent.retrieval.top_k
 
     def test_no_top_k_increase_at_max(self):
-        from forgeai.core.models import RetrievalConfig
         agent = _agent()
         # Already at max top_k
         data = agent.model_dump()
@@ -126,6 +152,7 @@ class TestPatcher:
 # Applicator tests
 # ---------------------------------------------------------------------------
 
+
 class TestApplicator:
     def test_set_top_k(self):
         agent = _agent()
@@ -141,20 +168,26 @@ class TestApplicator:
 
     def test_add_prompt_rule_appended(self):
         agent = _agent()
-        patch = PatchOperation(op="add_prompt_rule", path="system_prompt", value="Always cite sources.")
+        patch = PatchOperation(
+            op="add_prompt_rule", path="system_prompt", value="Always cite sources."
+        )
         new = apply_patches(agent, [patch])
         assert "Always cite sources." in new.system_prompt
 
     def test_add_prompt_rule_deduplicated(self):
         agent = _agent()
-        patch = PatchOperation(op="add_prompt_rule", path="system_prompt", value="Always cite sources.")
+        patch = PatchOperation(
+            op="add_prompt_rule", path="system_prompt", value="Always cite sources."
+        )
         new1 = apply_patches(agent, [patch])
         new2 = apply_patches(new1, [patch])
         assert new2.system_prompt.count("Always cite sources.") == 1
 
     def test_tighten_refusal_policy(self):
         agent = _agent()
-        patch = PatchOperation(op="tighten_refusal_policy", path="refusal_policy", value="Never answer off-topic.")
+        patch = PatchOperation(
+            op="tighten_refusal_policy", path="refusal_policy", value="Never answer off-topic."
+        )
         new = apply_patches(agent, [patch])
         assert new.refusal_policy == "Never answer off-topic."
 
@@ -170,3 +203,95 @@ class TestApplicator:
         new = apply_patches(agent, [patch])
         # Should not raise, iteration still increments
         assert new.iteration == agent.iteration + 1
+
+
+@pytest.mark.asyncio
+async def test_optimizer_rejects_more_than_three_rounds(tmp_path):
+    with pytest.raises(ValueError, match="between 1 and 3"):
+        await run_optimizer(
+            agent=_agent(),
+            cases=[],
+            citations_per_case={},
+            llm=FakeLLMClient(),
+            output_dir=tmp_path,
+            max_iterations=4,
+        )
+
+
+@pytest.mark.asyncio
+async def test_optimizer_logs_score_delta_and_keeps_improving_targeted_patch(tmp_path):
+
+    case = JudgeCaseInput(
+        case_id="c1",
+        question="What is leave entitlement?",
+        expected_answer="Employees receive 24 working days of annual leave.",
+        actual_answer="I do not know.",
+        citation_indices=[],
+    )
+    citations = {"c1": []}
+
+    async def evaluate(candidate):
+        updated = replace(
+            case,
+            actual_answer="Employees receive 24 working days of annual leave.",
+        )
+        return [updated], citations
+
+    best, changelog = await run_optimizer(
+        agent=_agent(),
+        cases=[case],
+        citations_per_case=citations,
+        llm=FakeLLMClient(),
+        output_dir=tmp_path,
+        use_llm_rubric=False,
+        max_iterations=3,
+        agent_evaluator=evaluate,
+    )
+
+    assert len(changelog) == 1
+    entry = changelog[0]
+    assert entry.kept
+    assert entry.score_before < entry.score_after
+    assert entry.failure_ids_addressed == ["c1"]
+    assert entry.patches
+    assert best.iteration == 1
+    assert (tmp_path / "optimizer_changelog.json").exists()
+    assert (tmp_path / "agent_v1.json").exists()
+    assert (tmp_path / "agent_final.json").exists()
+
+
+@pytest.mark.asyncio
+async def test_optimizer_rolls_back_candidate_when_score_regresses(tmp_path):
+    import json
+
+    case = JudgeCaseInput(
+        case_id="c1",
+        question="What is leave entitlement?",
+        expected_answer="Employees receive 24 working days of annual leave.",
+        actual_answer="I do not know.",
+        citation_indices=[],
+    )
+    citations = {"c1": []}
+
+    async def evaluate(candidate):
+        worsened = replace(case, citation_indices=[99])
+        return [worsened], {"c1": []}
+
+    best, changelog = await run_optimizer(
+        agent=_agent(),
+        cases=[case],
+        citations_per_case=citations,
+        llm=FakeLLMClient(),
+        output_dir=tmp_path,
+        use_llm_rubric=False,
+        agent_evaluator=evaluate,
+    )
+
+    assert len(changelog) == 1
+    assert not changelog[0].kept
+    assert changelog[0].score_after < changelog[0].score_before
+    assert "restored" in changelog[0].rollback_reason.lower()
+    assert best.iteration == 0
+    assert json.loads((tmp_path / "agent_final.json").read_text())["iteration"] == 0
+    report = json.loads((tmp_path / "judge_report.json").read_text())
+    assert report["cases"][0]["case_id"] == "c1"

@@ -58,7 +58,7 @@ describe("Accessibility — axe-core WCAG 2.1 AA", () => {
   });
 
   it("Shell — has banner, navigation, main landmarks", async () => {
-    const { container } = wrap(<Shell />);
+    const { container } = wrap(<Shell><div>Main content</div></Shell>);
     expect(await axe(container)).toHaveNoViolations();
   });
 });

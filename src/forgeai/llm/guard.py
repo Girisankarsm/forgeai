@@ -1,9 +1,11 @@
 """
 Startup guard against FakeLLM in non-test environments.
 """
+
 from __future__ import annotations
 
 import os
+
 from forgeai.llm.base import LLMClient
 from forgeai.llm.fake import FakeLLMClient
 

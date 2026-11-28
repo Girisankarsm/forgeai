@@ -1,5 +1,6 @@
 """Unit tests for safe calculator, CSV lookup, and tools."""
 
+import asyncio
 from pathlib import Path
 
 import pytest
@@ -52,6 +53,25 @@ async def test_calculator_blocks_excessive_power():
     res = await calc.execute(expression="2 ** 999999999999")
     assert not res.success
     assert "exponent too large" in res.error.lower()
+
+
+@pytest.mark.asyncio
+async def test_calculator_rejects_hostile_and_unbounded_expressions_quickly():
+    calc = CalculatorTool()
+    malicious = await calc.execute(expression="__import__('os').system('echo unsafe')")
+    power = await asyncio.wait_for(calc.execute(expression="9**9**9"), timeout=1)
+    division = await calc.execute(expression="1/0")
+    oversized = await asyncio.wait_for(
+        calc.execute(expression="1" * 50_000),
+        timeout=1,
+    )
+
+    assert not malicious.success
+    assert not power.success
+    assert not division.success
+    assert "division by zero" in division.error.lower()
+    assert not oversized.success
+    assert "length limit" in oversized.error.lower()
 
 
 @pytest.mark.asyncio

@@ -1,6 +1,13 @@
 /**
  * Typed API client for ForgeAI FastAPI backend.
+ * Uses VITE_API_BASE environment variable or defaults to relative '/api' via Vite proxy.
  */
+
+const configuredApiBase: unknown = import.meta.env.VITE_API_BASE;
+export const API_BASE =
+  typeof configuredApiBase === "string" && configuredApiBase.length > 0
+    ? configuredApiBase
+    : "/api";
 
 export interface StartBuildParams {
   brief: string;
@@ -17,6 +24,7 @@ export interface BuildResponse {
   status: string;
   message: string;
   stream_url: string;
+  duplicate_files_skipped?: string[];
 }
 
 export async function startBuild(params: StartBuildParams): Promise<BuildResponse> {
@@ -35,23 +43,59 @@ export async function startBuild(params: StartBuildParams): Promise<BuildRespons
     }
   }
 
-  const res = await fetch("/api/builds", {
+  const res = await fetch(`${API_BASE}/runs`, {
     method: "POST",
     body: formData,
   });
 
   if (!res.ok) {
-    const errorText = await res.text();
-    throw new Error(`Failed to start build: ${res.status} ${errorText}`);
+    if (res.status === 422) {
+      const body: unknown = await res.json();
+      if (
+        typeof body === "object" &&
+        body !== null &&
+        "detail" in body &&
+        typeof body.detail === "object" &&
+        body.detail !== null &&
+        "message" in body.detail &&
+        typeof body.detail.message === "string"
+      ) {
+        throw new Error(body.detail.message);
+      }
+      throw new Error("The brief, token budget, or uploaded documents are invalid.");
+    }
+    throw new Error("The build could not be started. Please try again.");
   }
 
-  return (await res.json()) as BuildResponse;
+  const result: unknown = await res.json();
+  if (
+    typeof result !== "object" ||
+    result === null ||
+    !("run_id" in result) ||
+    typeof result.run_id !== "string" ||
+    !("status" in result) ||
+    typeof result.status !== "string" ||
+    !("message" in result) ||
+    typeof result.message !== "string" ||
+    !("stream_url" in result) ||
+    typeof result.stream_url !== "string"
+  ) {
+    throw new Error("The server returned an invalid build response.");
+  }
+  return {
+    run_id: result.run_id,
+    status: result.status,
+    message: result.message,
+    stream_url: result.stream_url,
+    duplicate_files_skipped:
+      "duplicate_files_skipped" in result &&
+      Array.isArray(result.duplicate_files_skipped) &&
+      result.duplicate_files_skipped.every((name) => typeof name === "string")
+        ? result.duplicate_files_skipped
+        : undefined,
+  };
 }
 
-export async function getRunDetails(runId: string): Promise<Record<string, unknown>> {
-  const res = await fetch(`/api/runs/${runId}`);
-  if (!res.ok) {
-    throw new Error(`Run not found: ${res.status}`);
-  }
-  return (await res.json()) as Record<string, unknown>;
+export function getStreamUrl(runId: string): string {
+  return `${API_BASE}/runs/${runId}/events`;
 }

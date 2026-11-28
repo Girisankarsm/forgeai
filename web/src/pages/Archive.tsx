@@ -1,10 +1,12 @@
-import React, { useEffect, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import Button from "@/ui/Button";
 import LedgerRow from "@/ui/LedgerRow";
 import SlideOver from "@/ui/SlideOver";
 import Tag from "@/ui/Tag";
 import SourceBadge from "@/ui/SourceBadge";
+import { API_BASE } from "@/api/client";
+import { fetchJson, isJsonObject, jsonArray, jsonNumber, jsonString } from "@/api/json";
 
 interface ArchivedRun {
   id: string;
@@ -18,7 +20,6 @@ interface ArchivedRun {
 }
 
 export default function Archive() {
-  const navigate = useNavigate();
   const [runs, setRuns] = useState<ArchivedRun[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedForCompare, setSelectedForCompare] = useState<string[]>([]);
@@ -27,15 +28,35 @@ export default function Archive() {
 
   const fetchRuns = () => {
     setLoading(true);
-    fetch("http://localhost:8000/api/runs")
-      .then((res) => {
-        if (!res.ok) throw new Error("Failed to fetch runs");
-        return res.json();
-      })
+    fetchJson(`${API_BASE}/runs`)
       .then((data) => {
-        setRuns(data);
+        const parsed = jsonArray(data).flatMap((run): ArchivedRun[] => {
+          if (!isJsonObject(run)) return [];
+          const status = jsonString(run.status, "pending");
+          if (
+            !["completed", "interrupted", "blocked", "running", "failed", "pending"].includes(
+              status,
+            )
+          ) {
+            return [];
+          }
+          return [
+            {
+              id: jsonString(run.id),
+              brief: jsonString(run.brief),
+              date: jsonString(run.date),
+              builderModel: jsonString(run.builderModel),
+              judgeModel: jsonString(run.judgeModel),
+              score: jsonNumber(run.score),
+              status: status as ArchivedRun["status"],
+              hasAgent: run.hasAgent === true,
+            },
+          ];
+        });
+        setRuns(parsed);
       })
-      .catch(() => {
+      .catch((error: unknown) => {
+        console.warn("Could not load archived runs:", error);
         setRuns([]);
       })
       .finally(() => setLoading(false));
@@ -131,7 +152,7 @@ export default function Archive() {
               </div>
 
               <div className="flex items-center gap-3">
-                <Tag label={`${Math.round(run.score * 100)}%`} variant={run.score >= 0.7 ? "default" : "outline"} />
+                <Tag label={`${run.score * 100}%`} variant={run.score >= 0.7 ? "default" : "outline"} />
                 <Tag label={run.status.toUpperCase()} />
                 <span className="font-mono text-12 text-ink-soft">{run.date}</span>
                 <Link to={`/verdict/${run.id}`}>

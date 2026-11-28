@@ -86,12 +86,14 @@ class OllamaClient(LLMClient):
         data = resp.json()
         content = data.get("message", {}).get("content", "")
         usage = data.get("usage", {})
+        prompt_tokens = data.get("prompt_eval_count") or usage.get("prompt_tokens", 0)
+        completion_tokens = data.get("eval_count") or usage.get("completion_tokens", 0)
 
         log.debug(
             "ollama.complete",
             model=model,
-            prompt_tokens=usage.get("prompt_tokens", 0),
-            completion_tokens=usage.get("completion_tokens", 0),
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
             latency_ms=round(latency_ms, 1),
             prompt_hash=hashlib.sha256(
                 json.dumps([m.model_dump() for m in messages]).encode()
@@ -101,8 +103,8 @@ class OllamaClient(LLMClient):
         return LLMResponse(
             content=content,
             model=model,
-            prompt_tokens=usage.get("prompt_tokens", 0),
-            completion_tokens=usage.get("completion_tokens", 0),
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
             latency_ms=latency_ms,
             raw=data,
         )

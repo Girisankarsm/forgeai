@@ -5,6 +5,7 @@ Inspects a list of JudgeCaseOutput + its deterministic checks to categorise
 why a case failed: retrieval miss, prompt defect, hallucination, wrong refusal,
 tool error.
 """
+
 from __future__ import annotations
 
 from forgeai.core.models import FailureCategory
@@ -31,9 +32,20 @@ def classify_failure(output: JudgeCaseOutput) -> FailureCategory:
         return not checks_by_name.get(name, {}).get("passed", True)
 
     def _score(name: str) -> float:
-        return checks_by_name.get(name, {}).get("score", 1.0)
+        val = checks_by_name.get(name, {}).get("score", 1.0)
+        return float(val)
 
-    if _failed("refusal_correctness"):
+    # 1. Refusal checks:
+    # WRONG_REFUSAL ONLY if agent refused an in-scope (answerable) query.
+    refusal_check = checks_by_name.get("refusal_correctness")
+    if refusal_check and not refusal_check.get("passed", True):
+        details = refusal_check.get("details", {})
+        out_of_scope = details.get("out_of_scope", False)
+        refused = details.get("refused", False)
+        # If case was out-of-scope and agent failed to refuse (answered) -> hallucination
+        if out_of_scope and not refused:
+            return FailureCategory.HALLUCINATION
+        # Otherwise, agent wrongly refused an in-scope question -> WRONG_REFUSAL
         return FailureCategory.WRONG_REFUSAL
 
     if _failed("tool_call_correctness"):

@@ -1,40 +1,23 @@
-"""LLM rubric judge with position-bias swap and length normalisation."""
+"""Position-swapped LLM rubric judge with raw-output retention."""
+
 from __future__ import annotations
 
+import json
 import logging
+import time
+from pathlib import Path
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from forgeai.judge.types import JudgeCaseInput
-from forgeai.llm.base import LLMClient
-from forgeai.llm.structured import structured_call
+from forgeai.llm.base import LLMClient, Message
 
 log = logging.getLogger(__name__)
 
-RUBRIC_PROMPT_TEMPLATE = """\
-You are a neutral evaluation judge. Score the following answer against the
-reference answer on a scale of 0–10 for each criterion.
-
-Criteria:
-  - faithfulness   : Does the answer only state facts supported by the source?
-  - completeness   : Does the answer address all key points in the reference?
-  - conciseness    : Is the answer free of irrelevant padding?
-  - tone           : Is the answer professional and clear?
-
-Question: {question}
-
-Reference answer (ground truth):
-{reference}
-
-Candidate answer (A):
-{candidate_a}
-
-Candidate answer (B):
-{candidate_b}
-
-Return JSON: {{"faithfulness": int, "completeness": int, "conciseness": int, "tone": int, "winner": "A"|"B"|"tie", "reasoning": str}}
-"""
+RUBRIC_PROMPT_TEMPLATE = (
+    Path(__file__).resolve().parents[3] / "prompts" / "judge_rubric.md"
+).read_text(encoding="utf-8")
 
 
 class RubricScores(BaseModel):
@@ -42,7 +25,6 @@ class RubricScores(BaseModel):
     completeness: int = Field(ge=0, le=10)
     conciseness: int = Field(ge=0, le=10)
     tone: int = Field(ge=0, le=10)
-    winner: str = Field(pattern=r"^(A|B|tie)$")
     reasoning: str
 
 
@@ -55,8 +37,8 @@ CRITERION_WEIGHTS = {
 
 
 def _scores_to_float(scores: RubricScores) -> float:
-    raw = sum(CRITERION_WEIGHTS[k] * getattr(scores, k) for k in CRITERION_WEIGHTS)
-    return raw / 10.0
+    raw = sum(CRITERION_WEIGHTS[key] * float(getattr(scores, key)) for key in CRITERION_WEIGHTS)
+    return float(raw / 10.0)
 
 
 def _length_penalty(candidate: str, reference: str) -> float:
@@ -72,49 +54,119 @@ async def judge_with_rubric(
     case: JudgeCaseInput,
     llm: LLMClient,
     *,
-    fallback_score: float = 0.5,
+    model: str,
+    run_dir: Path | None = None,
 ) -> tuple[float, dict[str, Any]]:
-    """Call LLM rubric judge with A/B swap; returns (score [0,1], metadata)."""
-    reference = case.expected_answer
+    """Score the candidate twice with order swapped and retain every raw response."""
     candidate = case.actual_answer or ""
-
+    reference = case.expected_answer
     if not reference:
-        return fallback_score, {"reason": "no_reference"}
+        return 0.0, {
+            "reason": "missing_reference",
+            "judge_unavailable": True,
+            "raw_output": {"candidate_first": "", "reference_first": ""},
+        }
 
-    async def _call(a: str, b: str) -> RubricScores | None:
+    orders = (
+        (
+            "Candidate answer:\n{candidate}\n\nReference answer:\n{reference}",
+            "candidate_first",
+        ),
+        (
+            "Reference answer:\n{reference}\n\nCandidate answer:\n{candidate}",
+            "reference_first",
+        ),
+    )
+    parsed_scores: list[RubricScores] = []
+    raw_outputs: dict[str, str] = {}
+    errors: dict[str, str] = {}
+    prompt_tokens = 0
+    completion_tokens = 0
+
+    for template, label in orders:
         prompt = RUBRIC_PROMPT_TEMPLATE.format(
             question=case.question,
-            reference=reference,
-            candidate_a=a,
-            candidate_b=b,
+            answer_order=template.format(candidate=candidate, reference=reference),
         )
-        return await structured_call(
-            llm=llm,
-            prompt=prompt,
-            schema=RubricScores,
-            system="You are a strict, neutral evaluation judge. Output only valid JSON.",
-            max_retries=3,
-        )
+        messages = [
+            Message(
+                role="system",
+                content="You are a strict, neutral evaluation judge. Return only valid JSON.",
+            ),
+            Message(role="user", content=prompt),
+        ]
+        started = time.perf_counter()
+        try:
+            response = await llm.complete(
+                messages,
+                model=model,
+                temperature=0.0,
+                response_format=RubricScores,
+            )
+            elapsed_ms = (time.perf_counter() - started) * 1000
+            prompt_tokens += response.prompt_tokens
+            completion_tokens += response.completion_tokens
+            raw_outputs[label] = response.content
+            if run_dir is not None:
+                trace_entry = {
+                    "ts": time.time(),
+                    "stage": "judge",
+                    "model": model,
+                    "prompt_tokens": response.prompt_tokens,
+                    "completion_tokens": response.completion_tokens,
+                    "latency_ms": elapsed_ms,
+                    "outcome": "response",
+                    "case_id": case.case_id,
+                    "position": label,
+                }
+                with (run_dir / "trace.jsonl").open("a", encoding="utf-8") as trace:
+                    trace.write(json.dumps(trace_entry) + "\n")
+            parsed_scores.append(RubricScores.model_validate_json(response.content))
+        except ValidationError as exc:
+            errors[label] = str(exc)
+        except Exception as exc:
+            errors[label] = str(exc)
+            raw_outputs.setdefault(label, "")
+            if run_dir is not None:
+                trace_entry = {
+                    "ts": time.time(),
+                    "stage": "judge",
+                    "model": model,
+                    "prompt_tokens": 0,
+                    "completion_tokens": 0,
+                    "latency_ms": (time.perf_counter() - started) * 1000,
+                    "outcome": f"error:{type(exc).__name__}",
+                    "case_id": case.case_id,
+                    "position": label,
+                }
+                with (run_dir / "trace.jsonl").open("a", encoding="utf-8") as trace:
+                    trace.write(json.dumps(trace_entry) + "\n")
 
-    scores_ab = await _call(candidate, reference)
-    scores_ba = await _call(reference, candidate)
+    if errors:
+        log.warning("Rubric judge unavailable for %s: %s", case.case_id, errors)
+        return 0.0, {
+            "reason": "judge_unavailable",
+            "judge_unavailable": True,
+            "errors": errors,
+            "raw_output": raw_outputs,
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": completion_tokens,
+        }
 
-    if scores_ab is None and scores_ba is None:
-        log.warning("Rubric judge failed for case %s — using fallback.", case.case_id)
-        return fallback_score, {"reason": "llm_failure"}
-
-    score_ab = _scores_to_float(scores_ab) if scores_ab else fallback_score
-    score_ba = _scores_to_float(scores_ba) if scores_ba else fallback_score
-    avg_score = (score_ab + score_ba) / 2.0
+    score_before_penalty = sum(_scores_to_float(scores) for scores in parsed_scores) / len(
+        parsed_scores
+    )
     penalty = _length_penalty(candidate, reference)
-    final = avg_score * penalty
-
-    return final, {
-        "score_ab": score_ab,
-        "score_ba": score_ba,
-        "avg_before_penalty": avg_score,
+    score = score_before_penalty * penalty
+    return score, {
+        "score_candidate_first": _scores_to_float(parsed_scores[0]),
+        "score_reference_first": _scores_to_float(parsed_scores[1]),
+        "avg_before_penalty": score_before_penalty,
         "length_penalty": penalty,
-        "final_rubric_score": final,
-        "reasoning_ab": scores_ab.reasoning if scores_ab else None,
-        "reasoning_ba": scores_ba.reasoning if scores_ba else None,
+        "final_rubric_score": score,
+        "reasoning_candidate_first": parsed_scores[0].reasoning,
+        "reasoning_reference_first": parsed_scores[1].reasoning,
+        "raw_output": raw_outputs,
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": completion_tokens,
     }

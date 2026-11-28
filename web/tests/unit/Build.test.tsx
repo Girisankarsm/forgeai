@@ -1,18 +1,49 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter } from "react-router-dom";
-import { describe, expect, it } from "vitest";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Build from "@/pages/Build";
 
 function renderBuild() {
   return render(
-    <MemoryRouter>
-      <Build />
+    <MemoryRouter initialEntries={["/build/run_test"]}>
+      <Routes>
+        <Route path="/build/:runId" element={<Build />} />
+        <Route path="/build" element={<Build />} />
+      </Routes>
     </MemoryRouter>,
   );
 }
 
 describe("02 Build Page", () => {
+  beforeEach(() => {
+    vi.stubGlobal(
+      "EventSource",
+      class {
+        onopen: (() => void) | null = null;
+        onerror: (() => void) | null = null;
+        addEventListener() {}
+        close() {}
+      },
+    );
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("shows an empty state without a selected run", () => {
+    render(
+      <MemoryRouter initialEntries={["/build"]}>
+        <Routes>
+          <Route path="/build" element={<Build />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(screen.getByText(/build queue empty/i)).toBeInTheDocument();
+    expect(screen.queryByText(/run_live_demo/i)).not.toBeInTheDocument();
+  });
+
   it("renders pipeline progress heat rail and furnace log", () => {
     renderBuild();
     expect(screen.getByRole("list", { name: /pipeline stages/i })).toBeInTheDocument();
@@ -29,11 +60,9 @@ describe("02 Build Page", () => {
     expect(screen.getByRole("button", { name: /confirm abort/i })).toBeInTheDocument();
   });
 
-  it("handles requirements human approval toggle", async () => {
-    const user = userEvent.setup();
+  it("does not claim human approval before a checkpoint is paused", () => {
     renderBuild();
-    const approveBtn = screen.getByRole("button", { name: /approve/i });
-    await user.click(approveBtn);
-    expect(screen.getByText(/requirements approved by human reviewer/i)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /approve/i })).not.toBeInTheDocument();
+    expect(screen.queryByText(/requirements approved by human reviewer/i)).not.toBeInTheDocument();
   });
 });
