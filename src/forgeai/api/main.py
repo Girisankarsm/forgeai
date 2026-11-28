@@ -151,24 +151,19 @@ async def list_runs() -> list[dict[str, Any]]:
             except Exception:
                 pass
 
-        status = "pending"
+        status = "interrupted"
         builder_model = settings.default_model
         judge_model = settings.judge_model
         brief = ""
 
         if state_path.exists():
             try:
-                st = json.loads(state_path.read_text(encoding="utf-8"))
-                if st.get("blocked"):
-                    status = "blocked"
-                elif all(s.get("status") == "done" for s in st.get("stages", [])):
-                    status = "completed"
-                elif any(s.get("status") == "failed" for s in st.get("stages", [])):
-                    status = "failed"
-                elif any(s.get("status") == "running" for s in st.get("stages", [])):
-                    status = "running"
-            except Exception:
-                pass
+                status = RunState.model_validate_json(state_path.read_text(encoding="utf-8")).status
+            except (OSError, ValueError) as exc:
+                log.error("Invalid run state for %s: %s", d.name, exc)
+                raise HTTPException(
+                    status_code=500, detail=f"Run state for {d.name} is invalid."
+                ) from exc
 
         req_path = d / "requirements.json"
         if req_path.exists():
