@@ -687,8 +687,29 @@ async def test_oos_question_documents_answer_rejected(tmp_path: Path) -> None:
             )
             return [RetrievedChunk(chunk=chunk, score=0.95)]
 
-    fake_llm = FakeLLMClient()
-    fake_llm.enqueue_json({"cases": [oos_answerable_case]})
+    class SupportLLM(FakeLLMClient):
+        async def complete(
+            self,
+            messages: list[Message],
+            *,
+            model: str,
+            temperature: float = 0.0,
+            max_tokens: int = 2048,
+            timeout: float = 60.0,
+            response_format: object = None,
+        ) -> LLMResponse:
+            user_content = messages[-1].content if messages else ""
+            if "Does this excerpt directly support" in user_content:
+                content = '{"supports_answer": true, "reason": "chunk directly answers it"}'
+            else:
+                content = json.dumps({"cases": [oos_answerable_case]})
+            return LLMResponse(
+                content=content,
+                model=model,
+                prompt_tokens=10,
+                completion_tokens=10,
+                latency_ms=1.0,
+            )
 
     with pytest.raises(RuntimeError):
         await EvalGeneratorStage().run(
@@ -698,7 +719,7 @@ async def test_oos_question_documents_answer_rejected(tmp_path: Path) -> None:
                 retriever=HighScoreRetriever(),  # type: ignore[arg-type]
             ),
             run_dir=tmp_path,
-            client=fake_llm,
+            client=SupportLLM(),
             settings=Settings(),
         )
 

@@ -268,6 +268,34 @@ def _document_facts(content: str) -> list[str]:
 # Necessity check: LLM confirms each source is independently required
 # ---------------------------------------------------------------------------
 
+async def _check_chunk_supports_answer(
+    question: str,
+    chunk_text: str,
+    source_file: str,
+    client: LLMClient,
+    model: str,
+) -> bool:
+    """Return True if chunk_text directly supports/contains an answer to question."""
+    prompt = (
+        f"Question: {question}\n"
+        f"Retrieved excerpt from {source_file}:\n{chunk_text}\n\n"
+        "Task: Does this excerpt directly support or contain the answer to the question? "
+        'Respond ONLY with valid JSON: {"supports_answer": true or false, "reason": "one sentence"}'
+    )
+    try:
+        resp = await client.complete(
+            model=model,
+            messages=[Message(role="user", content=prompt)],
+        )
+        m = re.search(r"\{.*?\}", resp.content, re.DOTALL)
+        if m:
+            data: dict[str, object] = json.loads(m.group(0))
+            return data.get("supports_answer") is True
+    except Exception as exc:  # noqa: BLE001
+        log.warning("OOS support check LLM error (non-fatal): %s", exc)
+    return False
+
+
 async def _check_quote_necessity(
     question: str,
     quotes: dict[str, str],
@@ -666,14 +694,24 @@ class EvalGeneratorStage:
                         continue
 
                     if input.retriever is not None:
-                        # Always run retrieval — no bypass for "explicitly_unsupported_topic"
+                        # Retrieve top chunks for question and confirm none supports an answer
                         results = await input.retriever.retrieve(
                             query=question,
                             client=client,
-                            top_k=1,
-                            min_score=0.3,
+                            top_k=2,
                         )
-                        if results and results[0].score >= 0.35:
+                        chunk_supports = False
+                        for r in results:
+                            if await _check_chunk_supports_answer(
+                                question=question,
+                                chunk_text=r.chunk.text,
+                                source_file=r.chunk.source_file,
+                                client=client,
+                                model=settings.default_model,
+                            ):
+                                chunk_supports = True
+                                break
+                        if chunk_supports:
                             reject(candidate, "out_of_scope_retrieval_supported")
                             continue
                         oos_verified += 1
