@@ -4,7 +4,12 @@ from pathlib import Path
 
 import pytest
 
-from forgeai.core.models import CoverageStatus, Requirements
+from forgeai.core.models import (
+    CoverageStatus,
+    GroundabilitySummary,
+    Requirements,
+    TopicCoverage,
+)
 from forgeai.ingest.chunking import Chunk
 from forgeai.llm.fake import FakeLLMClient
 from forgeai.retrieval.hybrid import HybridRetriever, RetrievedChunk
@@ -109,3 +114,51 @@ async def test_groundability_guard_identifies_unsupported_and_refuses(tmp_path: 
 
     # 3. Check persistence
     assert (tmp_path / "groundability.json").exists()
+
+
+@pytest.mark.asyncio
+async def test_cached_groundability_reapplies_unsupported_requirements_idempotently(
+    tmp_path: Path,
+):
+    unsupported_topics = ["relocation allowance", "legal advice on dismissals"]
+    summary = GroundabilitySummary(
+        topics=[
+            TopicCoverage(
+                topic=topic,
+                status=CoverageStatus.UNSUPPORTED,
+                retrieval_score=0.0,
+            )
+            for topic in unsupported_topics
+        ],
+        warn=True,
+    )
+    (tmp_path / "groundability.json").write_text(summary.model_dump_json())
+    requirements = Requirements(
+        scope="HR policy assistant",
+        audience="employees",
+        tone="professional",
+        must_answer_topics=unsupported_topics.copy(),
+    )
+    stage = GroundabilityGuardStage()
+
+    first = await stage.run(
+        GroundabilityInput(requirements=requirements, retriever=HybridRetriever([])),
+        run_dir=tmp_path,
+        client=FakeLLMClient(),
+        settings=Settings(),
+    )
+    second = await stage.run(
+        GroundabilityInput(
+            requirements=first.updated_requirements, retriever=HybridRetriever([])
+        ),
+        run_dir=tmp_path,
+        client=FakeLLMClient(),
+        settings=Settings(),
+    )
+
+    assert first.updated_requirements.must_answer_topics == []
+    assert first.updated_requirements.must_refuse_topics == unsupported_topics
+    assert first.updated_requirements.open_risks == [
+        "Unsupported requested topics: relocation allowance, legal advice on dismissals"
+    ]
+    assert second.updated_requirements == first.updated_requirements

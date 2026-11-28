@@ -44,6 +44,35 @@ class GroundabilityOutput:
     updated_requirements: Requirements
 
 
+def _apply_unsupported_topics(
+    requirements: Requirements, unsupported_topics: list[str]
+) -> Requirements:
+    unsupported = list(dict.fromkeys(unsupported_topics))
+    new_must_answer = [
+        topic for topic in requirements.must_answer_topics if topic not in unsupported
+    ]
+    new_must_refuse = list(requirements.must_refuse_topics)
+    for topic in unsupported:
+        if topic not in new_must_refuse:
+            new_must_refuse.append(topic)
+
+    open_risks = list(requirements.open_risks)
+    if unsupported:
+        risk = f"Unsupported requested topics: {', '.join(unsupported)}"
+        if risk not in open_risks:
+            open_risks.append(risk)
+
+    return Requirements(
+        scope=requirements.scope,
+        audience=requirements.audience,
+        tone=requirements.tone,
+        must_answer_topics=new_must_answer,
+        must_refuse_topics=new_must_refuse,
+        assumptions=requirements.assumptions,
+        open_risks=open_risks,
+    )
+
+
 class GroundabilityGuardStage:
     name = "groundability"
     version = "1.0.0"
@@ -62,7 +91,17 @@ class GroundabilityGuardStage:
             try:
                 data = json.loads(cache_file.read_text())
                 summary = GroundabilitySummary.model_validate(data)
-                return GroundabilityOutput(summary=summary, updated_requirements=input.requirements)
+                unsupported = [
+                    topic.topic
+                    for topic in summary.topics
+                    if topic.status == CoverageStatus.UNSUPPORTED
+                ]
+                return GroundabilityOutput(
+                    summary=summary,
+                    updated_requirements=_apply_unsupported_topics(
+                        input.requirements, unsupported
+                    ),
+                )
             except (OSError, ValueError, TypeError) as exc:
                 log.warning("Cached groundability data is invalid and will be regenerated: %s", exc)
 
@@ -75,6 +114,7 @@ class GroundabilityGuardStage:
         unsupported_topics: list[str] = []
 
         prompt_template = (Path("prompts") / "groundability_check.md").read_text()
+        system_prompt = (Path("prompts") / "groundability_system.md").read_text()
 
         for topic in topics:
             # 1. Retrieve top chunks for topic
@@ -110,13 +150,7 @@ class GroundabilityGuardStage:
                 "{{ evidence_chunks }}", evidence_text
             )
             messages = [
-                Message(
-                    role="system",
-                    content=(
-                        "You are the Groundability Guard. Verify factual support for topics. "
-                        "Return SUPPORTED, PARTIAL, or UNSUPPORTED."
-                    ),
-                ),
+                Message(role="system", content=system_prompt),
                 Message(role="user", content=prompt),
             ]
 
@@ -162,27 +196,7 @@ class GroundabilityGuardStage:
             warn=warn,
         )
 
-        # Move UNSUPPORTED topics from must_answer to must_refuse
-        new_must_answer = [
-            topic
-            for topic in input.requirements.must_answer_topics
-            if topic not in unsupported_topics
-        ]
-        new_must_refuse = list(input.requirements.must_refuse_topics)
-        for ut in unsupported_topics:
-            if ut not in new_must_refuse:
-                new_must_refuse.append(ut)
-
-        updated_reqs = Requirements(
-            scope=input.requirements.scope,
-            audience=input.requirements.audience,
-            tone=input.requirements.tone,
-            must_answer_topics=new_must_answer,
-            must_refuse_topics=new_must_refuse,
-            assumptions=input.requirements.assumptions,
-            open_risks=input.requirements.open_risks
-            + ([f"Unsupported requested topics: {', '.join(unsupported_topics)}"] if warn else []),
-        )
+        updated_reqs = _apply_unsupported_topics(input.requirements, unsupported_topics)
 
         # Persist summary
         run_dir.mkdir(parents=True, exist_ok=True)
