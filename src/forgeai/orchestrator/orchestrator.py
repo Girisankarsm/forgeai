@@ -2,26 +2,46 @@
 M8 — State-machine orchestrator.
 
 Coordinates the full ForgeAI pipeline:
-  intake → groundability → generator → eval_generator → optimizer_loop
+  intake → groundability → generator → eval_generator → optimizer
 
 Each stage transitions the RunState and emits SSE-compatible events.
-Supports resume: re-reads existing JSON artefacts to skip completed stages.
+Supports resume: re-reads existing JSON artefacts to skip completed stages
+when stage input hashes match; invalidates cached stages on changed inputs.
 """
+
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import json
 import logging
+import time
+from collections.abc import AsyncIterator
 from pathlib import Path
-from typing import AsyncIterator
+from typing import Any
 
 from forgeai.core.models import (
     AgentDefinition,
+    CoverageStatus,
+    GroundabilitySummary,
+    Requirements,
     RunState,
-    StageStatus,
     StageState,
+    StageStatus,
 )
+from forgeai.ingest.chunking import chunk_documents
+from forgeai.ingest.loaders import load_directory
+from forgeai.judge.types import JudgeCaseInput, JudgeCitation
 from forgeai.llm.base import LLMClient
+from forgeai.optimizer.loop import run_optimizer
+from forgeai.orchestrator.reporter import generate_markdown_report
+from forgeai.retrieval.hybrid import HybridRetriever
+from forgeai.runner.chat_runner import ChatRunner
 from forgeai.settings import Settings
+from forgeai.stages.eval_generator import EvalGeneratorInput, EvalGeneratorStage
+from forgeai.stages.generator import AgentGeneratorStage, GeneratorInput
+from forgeai.stages.groundability import GroundabilityGuardStage, GroundabilityInput
+from forgeai.stages.intake import IntakeInput, IntakeInterviewerStage
 
 log = logging.getLogger(__name__)
 
@@ -29,9 +49,10 @@ log = logging.getLogger(__name__)
 class PipelineEvent:
     """SSE event emitted by the orchestrator."""
 
-    def __init__(self, event: str, data: dict):
+    def __init__(self, event: str, data: dict[str, Any]):
         self.event = event
         self.data = data
+        self.timestamp = time.time()
 
     def to_sse(self) -> str:
         payload = json.dumps(self.data)
@@ -63,21 +84,55 @@ class Orchestrator:
         settings: Settings,
         *,
         resume: bool = True,
+        review_requirements: bool = False,
     ) -> None:
         self.run_dir = run_dir
         self.llm = llm
         self.settings = settings
         self.resume = resume
+        self.review_requirements = review_requirements
         self._state_path = run_dir / "run_state.json"
 
     # ------------------------------------------------------------------
-    # State helpers
+    # Input Hash & State helpers
     # ------------------------------------------------------------------
+
+    def _compute_input_hash(self, stage_name: str) -> str:
+        """Compute SHA256 of stage inputs (brief, files in docs/, settings)."""
+        hasher = hashlib.sha256()
+        brief_file = self.run_dir / "brief.txt"
+        if brief_file.exists():
+            hasher.update(brief_file.read_bytes())
+
+        docs_dir = self.run_dir / "docs"
+        if docs_dir.exists():
+            for f in sorted(docs_dir.glob("*")):
+                if f.is_file():
+                    hasher.update(f.name.encode())
+                    hasher.update(f.read_bytes())
+
+        hasher.update(stage_name.encode())
+        hasher.update(self.settings.default_model.encode())
+        hasher.update(str(self.review_requirements).encode())
+        return hasher.hexdigest()
 
     def _load_state(self) -> RunState:
         if self.resume and self._state_path.exists():
-            data = json.loads(self._state_path.read_text())
-            return RunState(**data)
+            try:
+                data = json.loads(self._state_path.read_text())
+                state = RunState(**data)
+                # Mid-run crash / restart recovery:
+                has_interrupted = False
+                for s in state.stages:
+                    if s.status == StageStatus.RUNNING:
+                        s.status = StageStatus.PENDING
+                        has_interrupted = True
+                if has_interrupted:
+                    state.interrupted = True
+                return state
+            except Exception:
+                pass
+
         run_id = self.run_dir.name
         return RunState(
             run_id=run_id,
@@ -95,37 +150,75 @@ class Orchestrator:
         state.stages.append(ss)
         return ss
 
+    def _append_trace(
+        self, event_type: str, data: dict[str, Any], *, timestamp: float | None = None
+    ) -> None:
+        trace_file = self.run_dir / "trace.jsonl"
+        event_timestamp = timestamp if timestamp is not None else time.time()
+        entry = {
+            "id": str(event_timestamp),
+            "timestamp": event_timestamp,
+            "event": event_type,
+            "data": data,
+        }
+        with trace_file.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(entry) + "\n")
+
     # ------------------------------------------------------------------
-    # Pipeline
+    # Pipeline Execution
     # ------------------------------------------------------------------
 
     async def run(self) -> AsyncIterator[PipelineEvent]:
         self.run_dir.mkdir(parents=True, exist_ok=True)
         state = self._load_state()
 
-        yield PipelineEvent("run_started", {"run_id": state.run_id})
+        started = PipelineEvent("run_started", {"run_id": state.run_id})
+        self._append_trace(started.event, started.data, timestamp=started.timestamp)
+        yield started
 
         for stage_name in self.STAGE_ORDER:
             ss = self._stage_state(state, stage_name)
+            current_hash = self._compute_input_hash(stage_name)
 
-            # Resume: skip already-done stages
-            if ss.status == StageStatus.DONE:
-                log.info("Skipping completed stage: %s", stage_name)
-                yield PipelineEvent("stage_skipped", {"stage": stage_name})
+            # Caching check: if done and input hash matches, skip!
+            if ss.status == StageStatus.DONE and ss.input_hash == current_hash:
+                log.info("Skipping cached stage with matching input hash: %s", stage_name)
+                skipped = PipelineEvent(
+                    "stage_skipped", {"stage": stage_name, "input_hash": current_hash}
+                )
+                self._append_trace(skipped.event, skipped.data, timestamp=skipped.timestamp)
+                yield skipped
                 continue
+
+            # If input changed, invalidate this stage and all downstream stages
+            if ss.input_hash and ss.input_hash != current_hash:
+                log.info(
+                    "Input hash changed for stage %s; invalidating downstream cache", stage_name
+                )
+                start_idx = self.STAGE_ORDER.index(stage_name)
+                for downstream in self.STAGE_ORDER[start_idx:]:
+                    d_ss = self._stage_state(state, downstream)
+                    d_ss.status = StageStatus.PENDING
+                    d_ss.input_hash = None
 
             # Mark running
             ss.status = StageStatus.RUNNING
+            ss.input_hash = current_hash
             self._save_state(state)
-            yield PipelineEvent("stage_started", {"stage": stage_name})
+            started = PipelineEvent("stage_started", {"stage": stage_name})
+            self._append_trace(started.event, started.data, timestamp=started.timestamp)
+            yield started
 
             try:
                 async for event in self._run_stage(stage_name, state):
+                    self._append_trace(event.event, event.data, timestamp=event.timestamp)
                     yield event
 
                 ss.status = StageStatus.DONE
                 self._save_state(state)
-                yield PipelineEvent("stage_done", {"stage": stage_name})
+                completed = PipelineEvent("stage_done", {"stage": stage_name})
+                self._append_trace(completed.event, completed.data, timestamp=completed.timestamp)
+                yield completed
 
             except Exception as exc:
                 ss.status = StageStatus.FAILED
@@ -133,12 +226,12 @@ class Orchestrator:
                 state.blocked = True
                 self._save_state(state)
                 log.exception("Stage %s failed: %s", stage_name, exc)
-                yield PipelineEvent(
-                    "stage_failed", {"stage": stage_name, "error": str(exc)}
-                )
+                failed = PipelineEvent("stage_failed", {"stage": stage_name, "error": str(exc)})
+                self._append_trace(failed.event, failed.data, timestamp=failed.timestamp)
+                yield failed
                 break
 
-        yield PipelineEvent(
+        finished = PipelineEvent(
             "run_finished",
             {
                 "run_id": state.run_id,
@@ -146,32 +239,352 @@ class Orchestrator:
                 "warn": state.warn,
             },
         )
+        self._append_trace(finished.event, finished.data, timestamp=finished.timestamp)
+        yield finished
 
-    async def _run_stage(
-        self, stage_name: str, state: RunState
-    ) -> AsyncIterator[PipelineEvent]:
-        """Dispatch to the appropriate stage runner."""
+    async def _run_stage(self, stage_name: str, state: RunState) -> AsyncIterator[PipelineEvent]:
+        """Dispatch to real stage runner with full disk persistence and checkpoint handling."""
+        brief = ""
+        brief_path = self.run_dir / "brief.txt"
+        if brief_path.exists():
+            brief = brief_path.read_text(encoding="utf-8")
+
+        docs_dir = self.run_dir / "docs"
+        docs = load_directory(docs_dir) if docs_dir.exists() else []
+
         if stage_name == "intake":
-            yield PipelineEvent("log", {"msg": "Running intake stage…"})
-            yield PipelineEvent("meter", {"stage": "intake", "value": 0.5})
-            # Real implementation: await intake_stage.run(...)
+            yield PipelineEvent(
+                "log", {"msg": f"Profiling {len(docs)} documents and extracting requirements…"}
+            )
+            yield PipelineEvent("meter", {"stage": "intake", "value": 0.25})
+
+            intake_stage = IntakeInterviewerStage()
+            intake_input = IntakeInput(brief=brief, documents=docs, auto_mode=True)
+            out = await intake_stage.run(
+                intake_input,
+                run_dir=self.run_dir,
+                client=self.llm,
+                settings=self.settings,
+            )
+
+            reqs = out.requirements
+            yield PipelineEvent("meter", {"stage": "intake", "value": 0.90})
+
+            # Checkpoint handling:
+            if self.review_requirements:
+                approval_file = self.run_dir / "approval.json"
+                if not approval_file.exists():
+                    state.paused_at_checkpoint = True
+                    self._save_state(state)
+                    yield PipelineEvent(
+                        "checkpoint_paused",
+                        {
+                            "stage": "intake",
+                            "requirements": reqs.model_dump(),
+                        },
+                    )
+                    yield PipelineEvent(
+                        "log",
+                        {"msg": "Checkpoint: Paused for human review. Call /approve to continue."},
+                    )
+
+                    # Await approval or cancellation
+                    while not approval_file.exists():
+                        if (self.run_dir / "cancelled.flag").exists():
+                            raise RuntimeError("Run was cancelled by user.")
+                        await asyncio.sleep(0.5)
+
+                    state.paused_at_checkpoint = False
+                    state.approved = True
+                    self._save_state(state)
+                    yield PipelineEvent("checkpoint_resumed", {"approved_by": "human"})
+                else:
+                    yield PipelineEvent(
+                        "log", {"msg": "Requirements already approved by human reviewer."}
+                    )
+            else:
+                yield PipelineEvent("log", {"msg": "Checkpoint skipped."})
+
             yield PipelineEvent("meter", {"stage": "intake", "value": 1.0})
 
         elif stage_name == "groundability":
-            yield PipelineEvent("log", {"msg": "Running groundability guard…"})
+            yield PipelineEvent(
+                "log", {"msg": "Building hybrid retrieval index and running groundability guard…"}
+            )
+            yield PipelineEvent("meter", {"stage": "groundability", "value": 0.3})
+
+            req_file = self.run_dir / "requirements.json"
+            reqs = (
+                Requirements.model_validate_json(req_file.read_text())
+                if req_file.exists()
+                else Requirements(scope=brief, audience="general", tone="professional")
+            )
+
+            chunks = chunk_documents(docs) if docs else []
+            retriever = await HybridRetriever.build(
+                chunks=chunks, client=self.llm, embed_model=self.settings.embed_model
+            )
+            retriever.save(self.run_dir)
+
+            guard = GroundabilityGuardStage()
+            guard_out = await guard.run(
+                GroundabilityInput(requirements=reqs, retriever=retriever),
+                run_dir=self.run_dir,
+                client=self.llm,
+                settings=self.settings,
+            )
+            (self.run_dir / "requirements.json").write_text(
+                guard_out.updated_requirements.model_dump_json(indent=2),
+                encoding="utf-8",
+            )
+            requirement_lines = [
+                f"# Agent Requirements: {guard_out.updated_requirements.scope}",
+                f"- **Audience**: {guard_out.updated_requirements.audience}",
+                f"- **Tone**: {guard_out.updated_requirements.tone}",
+                "",
+                "## Must Answer Topics:",
+                *[f"- {topic}" for topic in guard_out.updated_requirements.must_answer_topics],
+                "",
+                "## Must Refuse Topics:",
+                *[f"- {topic}" for topic in guard_out.updated_requirements.must_refuse_topics],
+                "",
+                "## Open Risks:",
+                *[f"- {risk}" for risk in guard_out.updated_requirements.open_risks],
+            ]
+            (self.run_dir / "requirements.md").write_text(
+                "\n".join(requirement_lines),
+                encoding="utf-8",
+            )
+            state.blocked = guard_out.summary.blocked
+            state.warn = guard_out.summary.warn
+            self._save_state(state)
+
             yield PipelineEvent("meter", {"stage": "groundability", "value": 1.0})
+            unsupported_names = [
+                topic.topic
+                for topic in guard_out.summary.topics
+                if topic.status == CoverageStatus.UNSUPPORTED
+            ]
+            if unsupported_names:
+                yield PipelineEvent(
+                    "log",
+                    {
+                        "msg": (
+                            "Groundability warning: unsupported topics: "
+                            f"{', '.join(unsupported_names)}"
+                        )
+                    },
+                )
+            yield PipelineEvent(
+                "log",
+                {
+                    "msg": (
+                        "Groundability check complete: "
+                        f"{len(guard_out.summary.topics)} topics examined."
+                    )
+                },
+            )
 
         elif stage_name == "generator":
-            yield PipelineEvent("log", {"msg": "Generating agent definition…"})
+            yield PipelineEvent("log", {"msg": "Drafting agent definition and validating tools…"})
+            yield PipelineEvent("meter", {"stage": "generator", "value": 0.5})
+
+            req_file = self.run_dir / "requirements.json"
+            reqs = (
+                Requirements.model_validate_json(req_file.read_text())
+                if req_file.exists()
+                else Requirements(scope=brief, audience="general", tone="professional")
+            )
+
+            ground_file = self.run_dir / "groundability.json"
+            summary = (
+                GroundabilitySummary.model_validate_json(ground_file.read_text())
+                if ground_file.exists()
+                else GroundabilitySummary()
+            )
+
+            gen_stage = AgentGeneratorStage()
+            agent_def = await gen_stage.run(
+                GeneratorInput(
+                    requirements=reqs,
+                    groundability=summary,
+                    documents=docs,
+                    iteration=0,
+                ),
+                run_dir=self.run_dir,
+                client=self.llm,
+                settings=self.settings,
+            )
+
+            # Persist agent_final.json
+            (self.run_dir / "agent_final.json").write_text(agent_def.model_dump_json(indent=2))
             yield PipelineEvent("meter", {"stage": "generator", "value": 1.0})
+            yield PipelineEvent(
+                "log",
+                {
+                    "msg": (
+                        f"Agent {agent_def.name} generated with "
+                        f"{len(agent_def.tools)} verified tools."
+                    )
+                },
+            )
 
         elif stage_name == "eval_generator":
-            yield PipelineEvent("log", {"msg": "Generating eval cases…"})
+            yield PipelineEvent(
+                "log", {"msg": "Generating evaluation suite with factual citations…"}
+            )
+            yield PipelineEvent("meter", {"stage": "eval_generator", "value": 0.4})
+
+            req_file = self.run_dir / "requirements.json"
+            reqs = (
+                Requirements.model_validate_json(req_file.read_text())
+                if req_file.exists()
+                else Requirements(scope=brief, audience="general", tone="professional")
+            )
+
+            ground_file = self.run_dir / "groundability.json"
+            summary = (
+                GroundabilitySummary.model_validate_json(ground_file.read_text())
+                if ground_file.exists()
+                else GroundabilitySummary()
+            )
+
+            eval_stage = EvalGeneratorStage()
+            retriever = HybridRetriever.load(self.run_dir)
+            evalset = await eval_stage.run(
+                EvalGeneratorInput(
+                    requirements=reqs,
+                    documents=docs,
+                    retriever=retriever,
+                    target_count=self.settings.max_eval_cases,
+                ),
+                run_dir=self.run_dir,
+                client=self.llm,
+                settings=self.settings,
+            )
             yield PipelineEvent("meter", {"stage": "eval_generator", "value": 1.0})
+            yield PipelineEvent("log", {"msg": f"Generated {len(evalset.cases)} evaluation cases."})
 
         elif stage_name == "optimizer":
-            yield PipelineEvent("log", {"msg": "Running critic-optimizer loop…"})
-            yield PipelineEvent("meter", {"stage": "optimizer", "value": 1.0})
+            yield PipelineEvent(
+                "log", {"msg": "Running critic-optimizer loop on real model outputs…"}
+            )
+            yield PipelineEvent("meter", {"stage": "optimizer", "value": 0.2})
 
-        else:
-            raise ValueError(f"Unknown stage: {stage_name}")
+            agent_path = self.run_dir / "agent_final.json"
+            if not agent_path.exists():
+                agent_path = self.run_dir / "agent_v0.json"
+            agent_def = AgentDefinition.model_validate_json(agent_path.read_text())
+
+            eval_path = self.run_dir / "evalset.json"
+            if not eval_path.exists():
+                raise RuntimeError("Cannot run the judge: evalset.json is missing.")
+            eval_raw = json.loads(eval_path.read_text(encoding="utf-8"))
+            raw_cases = eval_raw.get("cases", [])
+            retriever = HybridRetriever.load(self.run_dir)
+
+            async def evaluate_agent(
+                definition: AgentDefinition,
+            ) -> tuple[list[JudgeCaseInput], dict[str, list[JudgeCitation]]]:
+                runner = ChatRunner(
+                    definition=definition,
+                    retriever=retriever,
+                    client=self.llm,
+                    model=self.settings.default_model,
+                )
+                evaluated_cases: list[JudgeCaseInput] = []
+                citations_by_case: dict[str, list[JudgeCitation]] = {}
+
+                for idx, case in enumerate(raw_cases):
+                    case_id = case.get("id") or case.get("case_id") or f"case-{idx + 1:03d}"
+                    question = case.get("question", "")
+                    expected = case.get("expected_answer", "")
+                    must_refuse = bool(
+                        case.get("must_refuse")
+                        or case.get("is_out_of_scope")
+                        or case.get("out_of_scope")
+                    )
+                    retrieved = await retriever.retrieve(
+                        question,
+                        client=self.llm,
+                        top_k=definition.retrieval.top_k,
+                        hybrid_alpha=definition.retrieval.hybrid_alpha,
+                        min_score=definition.retrieval.min_score,
+                    )
+                    judge_citations = [
+                        JudgeCitation(
+                            chunk_id=result.chunk.chunk_id,
+                            text=result.chunk.text,
+                            source_file=result.chunk.source_file,
+                            score=result.score,
+                        )
+                        for result in retrieved
+                    ]
+                    citations_by_case[case_id] = judge_citations
+
+                    runner.reset()
+                    response = await runner.chat(question)
+                    cited_ids = {citation.chunk_id for citation in response.contract.citations}
+                    citation_indices = [
+                        index
+                        for index, citation in enumerate(judge_citations)
+                        if citation.chunk_id in cited_ids
+                    ]
+                    evaluated_cases.append(
+                        JudgeCaseInput(
+                            case_id=case_id,
+                            question=question,
+                            expected_answer=expected,
+                            actual_answer=response.contract.answer,
+                            citation_indices=citation_indices,
+                            out_of_scope=must_refuse,
+                            expected_tool_calls=case.get("expected_tool_calls", []),
+                            actual_tool_calls=response.contract.tool_calls_made,
+                        )
+                    )
+                return evaluated_cases, citations_by_case
+
+            cases_input, citations_map = await evaluate_agent(agent_def)
+
+            yield PipelineEvent("meter", {"stage": "optimizer", "value": 0.6})
+
+            best_agent, changelog = await run_optimizer(
+                agent=agent_def,
+                cases=cases_input,
+                citations_per_case=citations_map,
+                llm=self.llm,
+                output_dir=self.run_dir,
+                use_llm_rubric=True,
+                max_iterations=self.settings.max_optimizer_iterations,
+                judge_model=self.settings.judge_model,
+                agent_evaluator=evaluate_agent,
+                ci_seed=42,
+            )
+
+            # Generate report.md
+            scorecard_path = self.run_dir / "scorecard.json"
+            scorecard = None
+            if scorecard_path.exists():
+                from forgeai.core.models import Scorecard
+
+                scorecard = Scorecard.model_validate_json(scorecard_path.read_text())
+
+            judge_report_path = self.run_dir / "judge_report.json"
+            if not judge_report_path.exists():
+                judge_report_path = self.run_dir / "iter_1" / "judge_report.json"
+            judge_data = (
+                json.loads(judge_report_path.read_text()) if judge_report_path.exists() else None
+            )
+
+            generate_markdown_report(
+                run_dir=self.run_dir,
+                agent_name=best_agent.name,
+                scorecard=scorecard,
+                judge_data=judge_data,
+                changelog_data=[c.model_dump() for c in changelog],
+                builder_model=self.settings.default_model,
+                judge_model=self.settings.judge_model,
+            )
+
+            yield PipelineEvent("meter", {"stage": "optimizer", "value": 1.0})
+            yield PipelineEvent("log", {"msg": "Optimizer complete and report.md generated."})

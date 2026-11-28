@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -16,6 +17,8 @@ from forgeai.llm.base import Message, StageFailure
 from forgeai.llm.structured import structured_call
 from forgeai.settings import Settings
 
+log = logging.getLogger(__name__)
+
 if TYPE_CHECKING:
     from forgeai.llm.base import LLMClient
 
@@ -27,12 +30,12 @@ class IntakeQuestion(BaseModel):
 
 
 class IntakeLLMOutput(BaseModel):
-    questions: list[IntakeQuestion] = Field(default_factory=list, max_length=5)
-    inferred_scope: str = "Assistant"
-    inferred_audience: str = "General"
-    inferred_tone: str = "Professional and concise"
-    candidate_must_answer: list[str] = Field(default_factory=list)
-    candidate_must_refuse: list[str] = Field(default_factory=list)
+    questions: list[IntakeQuestion] = Field(max_length=5)
+    inferred_scope: str
+    inferred_audience: str
+    inferred_tone: str
+    candidate_must_answer: list[str]
+    candidate_must_refuse: list[str]
 
 
 @dataclass
@@ -69,8 +72,8 @@ class IntakeInterviewerStage:
                 cached_data = json.loads(req_file.read_text())
                 reqs = Requirements.model_validate(cached_data)
                 return IntakeOutput(requirements=reqs)
-            except Exception:
-                pass
+            except (OSError, ValueError, TypeError) as exc:
+                log.warning("Cached requirements are invalid and will be regenerated: %s", exc)
 
         # Profile the documents
         doc_prof = profile_documents(input.documents)
@@ -101,26 +104,11 @@ class IntakeInterviewerStage:
             stage=self.name,
             run_dir=run_dir,
             max_retries=settings.max_retries,
-            fallback=IntakeLLMOutput(
-                inferred_scope=input.brief[:100],
-                inferred_audience="Users",
-                inferred_tone="Professional",
-                candidate_must_answer=doc_prof.detected_topics[:5],
-                candidate_must_refuse=["topics outside provided documents"],
-            ),
         )
 
         if isinstance(llm_out, StageFailure):
-            # Graceful degradation
-            parsed = IntakeLLMOutput(
-                inferred_scope=input.brief[:100],
-                inferred_audience="Users",
-                inferred_tone="Helpful and concise",
-                candidate_must_answer=doc_prof.detected_topics[:5],
-                candidate_must_refuse=["unsupported topics"],
-            )
-        else:
-            parsed = llm_out
+            raise RuntimeError(f"Intake failed: {llm_out.last_validation_error or llm_out.reason}")
+        parsed = llm_out
 
         assumptions: list[str] = []
         questions = parsed.questions[:5]
@@ -140,12 +128,23 @@ class IntakeInterviewerStage:
             open_risks.append("No documents were provided to the agent.")
 
         # Ensure must_answer has at least detected topics if model was sparse
-        must_answer = parsed.candidate_must_answer
+        must_answer = list(parsed.candidate_must_answer)
         if not must_answer and doc_prof.detected_topics:
-            must_answer = doc_prof.detected_topics[:5]
+            must_answer = list(doc_prof.detected_topics[:5])
+
+        must_answer = list(dict.fromkeys(must_answer))
+
+        scope = parsed.inferred_scope
+        if (
+            not scope
+            or len(scope) < 15
+            or scope.lower().strip()
+            in ("assistant", "agent", "ai assistant", "bot", "helpful assistant")
+        ):
+            scope = input.brief if input.brief else (parsed.inferred_scope or "General Assistant")
 
         requirements = Requirements(
-            scope=parsed.inferred_scope,
+            scope=scope,
             audience=parsed.inferred_audience,
             tone=parsed.inferred_tone,
             must_answer_topics=must_answer,

@@ -3,33 +3,31 @@ Production-grade FastAPI application for ForgeAI.
 All data is read from and written to runs/<run_id>/ on disk.
 Zero mock data, zero canned loops.
 """
+
 from __future__ import annotations
 
 import asyncio
 import json
 import logging
-import os
+import re
 import shutil
 import time
 import uuid
+from collections.abc import AsyncIterator
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any, cast
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from pydantic import BaseModel, ValidationError
 from sse_starlette.sse import EventSourceResponse
 
-from forgeai.core.models import (
-    AgentDefinition,
-    Requirements,
-    RunState,
-    Scorecard,
-    StageStatus,
-)
+from forgeai.core.models import AgentDefinition, Requirements
+from forgeai.llm.base import Message
 from forgeai.llm.guard import verify_llm_production_guard
 from forgeai.llm.ollama import OllamaClient
 from forgeai.orchestrator.orchestrator import Orchestrator
+from forgeai.retrieval.hybrid import HybridRetriever
 from forgeai.runner.chat_runner import ChatRunner
 from forgeai.settings import get_settings
 
@@ -39,7 +37,7 @@ app = FastAPI(title="ForgeAI API", version="1.0.0")
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173", "*"],
+    allow_origins=[],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -51,15 +49,38 @@ _CHAT_RUNNERS: dict[str, ChatRunner] = {}
 _CHAT_SESSIONS: dict[str, list[dict[str, Any]]] = {}
 
 
+class ChatRequest(BaseModel):
+    message: str
+    session_id: str = "default"
+
+
+def _run_path(run_id: str) -> Path:
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", run_id):
+        raise HTTPException(status_code=404, detail="Run not found")
+    return get_settings().runs_dir / run_id
+
+
 def _get_queue(run_id: str) -> asyncio.Queue[dict[str, Any]]:
     if run_id not in _ACTIVE_STREAMS:
         _ACTIVE_STREAMS[run_id] = asyncio.Queue()
     return _ACTIVE_STREAMS[run_id]
 
 
-async def _emit_event(run_id: str, event_type: str, data: dict[str, Any]) -> None:
+async def _emit_event(
+    run_id: str,
+    event_type: str,
+    data: dict[str, Any],
+    *,
+    event_id: str | None = None,
+) -> None:
     queue = _get_queue(run_id)
-    await queue.put({"event": event_type, "data": json.dumps(data)})
+    await queue.put(
+        {
+            "id": event_id or str(time.time()),
+            "event": event_type,
+            "data": json.dumps(data) if not isinstance(data, str) else data,
+        }
+    )
 
 
 @app.get("/api/health")
@@ -71,7 +92,7 @@ async def health_check() -> dict[str, str]:
 # Runs CRUD & Filesystem endpoints
 # ---------------------------------------------------------------------------
 
-@app.get("/runs")
+
 @app.get("/api/runs")
 async def list_runs() -> list[dict[str, Any]]:
     """List all real runs found in the runs/ folder."""
@@ -82,7 +103,7 @@ async def list_runs() -> list[dict[str, Any]]:
 
     results = []
     for d in sorted(runs_dir.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True):
-        if not d.is_dir() or not d.name.startswith("run_"):
+        if not d.is_dir() or not d.name.startswith(("run_", "demo_")):
             continue
 
         state_path = d / "run_state.json"
@@ -128,48 +149,93 @@ async def list_runs() -> list[dict[str, Any]]:
             except Exception:
                 pass
 
-        results.append({
-            "id": d.name,
-            "brief": brief or f"ForgeAI Run {d.name}",
-            "date": time.strftime("%Y-%m-%d %H:%M", time.localtime(d.stat().st_mtime)),
-            "builderModel": builder_model,
-            "judgeModel": judge_model,
-            "score": round(score, 4),
-            "status": status,
-            "hasAgent": agent_path.exists(),
-        })
+        results.append(
+            {
+                "id": d.name,
+                "brief": brief or f"ForgeAI Run {d.name}",
+                "date": time.strftime("%Y-%m-%d %H:%M", time.localtime(d.stat().st_mtime)),
+                "builderModel": builder_model,
+                "judgeModel": judge_model,
+                "score": score,
+                "status": status,
+                "hasAgent": agent_path.exists(),
+            }
+        )
 
     return results
 
 
-@app.post("/runs")
-@app.post("/api/builds")
 @app.post("/api/runs")
 async def create_run(
     brief: str = Form(...),
     builder_model: str = Form("llama3.1:8b"),
     judge_model: str = Form("qwen2.5:7b"),
-    budget_tokens: int = Form(50000),
+    budget_tokens: int = Form(200000),
     max_rounds: int = Form(3),
     review_requirements: bool = Form(False),
-    files: list[UploadFile] = File(default=[]),
+    files: Annotated[list[UploadFile] | None, File()] = None,
 ) -> dict[str, Any]:
     """Create a new run folder on disk and kick off real background execution."""
+    if not 1 <= max_rounds <= 3:
+        raise HTTPException(status_code=422, detail="max_rounds must be between 1 and 3")
+    if budget_tokens < 1000:
+        raise HTTPException(status_code=422, detail="Token budget must be at least 1,000.")
     settings = get_settings()
+    settings = settings.model_copy(
+        update={
+            "default_model": builder_model,
+            "judge_model": judge_model,
+            "max_optimizer_iterations": max_rounds,
+        }
+    )
     run_id = f"run_{int(time.time())}_{uuid.uuid4().hex[:6]}"
     run_dir = settings.run_dir(run_id)
     docs_dir = run_dir / "docs"
     docs_dir.mkdir(parents=True, exist_ok=True)
 
-    # Save uploaded files to disk
-    for f in files:
+    # Save uploaded files to disk — deduplicate by stem (base name without .pdf suffix)
+    seen_stems: set[str] = set()
+    duplicate_files: list[str] = []
+    for f in files or []:
         if f.filename:
-            dest = docs_dir / f.filename
+            fname = Path(f.filename).name
+            # Treat "foo.md" and "foo.md.pdf" as the same document
+            stem = fname
+            if stem.endswith(".pdf"):
+                stem = stem[:-4]  # strip .pdf → "foo.md"
+            normalized_stem = stem.casefold()
+            if normalized_stem in seen_stems:
+                duplicate_files.append(f.filename)
+                continue
+            seen_stems.add(normalized_stem)
+            dest = docs_dir / fname
             with dest.open("wb") as buffer:
                 shutil.copyfileobj(f.file, buffer)
+    if duplicate_files:
+        shutil.rmtree(run_dir)
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "message": "Duplicate documents were uploaded. Remove duplicates and try again.",
+                "files": duplicate_files,
+            },
+        )
 
     # Save initial brief.txt
     (run_dir / "brief.txt").write_text(brief, encoding="utf-8")
+    (run_dir / "run_config.json").write_text(
+        json.dumps(
+            {
+                "builder_model": builder_model,
+                "judge_model": judge_model,
+                "budget_tokens": budget_tokens,
+                "max_rounds": max_rounds,
+                "review_requirements": review_requirements,
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
 
     # Initialize LLM Client with guard
     llm = OllamaClient(
@@ -184,20 +250,18 @@ async def create_run(
         llm=llm,
         settings=settings,
         resume=True,
+        review_requirements=review_requirements,
     )
 
-    async def _execute_pipeline():
+    async def _execute_pipeline() -> None:
         try:
             async for event in orchestrator.run():
-                await _emit_event(run_id, event.event, event.data)
-                # Append to trace.jsonl
-                trace_entry = {
-                    "timestamp": time.time(),
-                    "event": event.event,
-                    "data": event.data,
-                }
-                with (run_dir / "trace.jsonl").open("a", encoding="utf-8") as tf:
-                    tf.write(json.dumps(trace_entry) + "\n")
+                await _emit_event(
+                    run_id,
+                    event.event,
+                    event.data,
+                    event_id=str(event.timestamp),
+                )
         except Exception as exc:
             log.exception("Pipeline execution failed for %s", run_id)
             await _emit_event(run_id, "stage_failed", {"error": str(exc)})
@@ -209,6 +273,8 @@ async def create_run(
         "run_id": run_id,
         "status": "running",
         "message": f"Run {run_id} initiated successfully",
+        "stream_url": f"/api/runs/{run_id}/events",
+        "duplicate_files_skipped": duplicate_files,
     }
 
 
@@ -216,15 +282,87 @@ async def create_run(
 # SSE Event Stream
 # ---------------------------------------------------------------------------
 
-@app.get("/runs/{run_id}/events")
-@app.get("/api/builds/{run_id}/stream")
+
 @app.get("/api/runs/{run_id}/events")
-async def stream_events(run_id: str) -> EventSourceResponse:
+async def stream_events(
+    run_id: str,
+    request: Request,
+    since: float | None = Query(default=None),
+) -> EventSourceResponse:
+    run_dir = _run_path(run_id)
+    last_event_id = request.headers.get("last-event-id")
+    since_ts = since
+    if last_event_id:
+        try:
+            since_ts = float(last_event_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="Invalid Last-Event-ID header.") from exc
+
     queue = _get_queue(run_id)
 
-    async def event_generator():
+    async def event_generator() -> AsyncIterator[dict[str, str]]:
+        replayed_through = since_ts or 0.0
+        replayed_terminal = False
+        trace_path = run_dir / "trace.jsonl"
+        if trace_path.exists():
+            try:
+                for line in trace_path.read_text(encoding="utf-8").splitlines():
+                    if not line.strip():
+                        continue
+                    entry = json.loads(line)
+                    ts = float(entry.get("timestamp", 0.0))
+                    replayed_through = max(replayed_through, ts)
+                    if since_ts is None or ts > since_ts:
+                        evt_name = entry.get("event") or entry.get("stage") or "log"
+                        evt_data = entry.get("data") if "data" in entry else entry
+                        yield {
+                            "id": str(entry.get("id", entry.get("ts", ts))),
+                            "event": evt_name,
+                            "data": json.dumps(evt_data)
+                            if not isinstance(evt_data, str)
+                            else evt_data,
+                        }
+                        if evt_name in ("run_finished", "complete"):
+                            replayed_terminal = True
+            except Exception as e:
+                log.warning("Failed to replay trace events for %s: %s", run_id, e)
+
+        if replayed_terminal:
+            return
+
+        state_path = run_dir / "run_state.json"
+        if state_path.exists():
+            state = json.loads(state_path.read_text(encoding="utf-8"))
+            stage_states = state.get("stages", [])
+            is_terminal = bool(state.get("blocked")) or (
+                bool(stage_states) and all(stage.get("status") == "done" for stage in stage_states)
+            )
+            if is_terminal and (run_id not in _ACTIVE_TASKS or _ACTIVE_TASKS[run_id].done()):
+                yield {
+                    "id": str(time.time()),
+                    "event": "run_finished",
+                    "data": json.dumps(
+                        {"status": "blocked" if state.get("blocked") else "completed"}
+                    ),
+                }
+                return
+
+        active_task = _ACTIVE_TASKS.get(run_id)
+        if (active_task is None or active_task.done()) and (
+            (run_dir / "agent_final.json").exists() or (run_dir / "scorecard.json").exists()
+        ):
+            return
+
         while True:
             item = await queue.get()
+            if "id" not in item:
+                item["id"] = str(time.time())
+            try:
+                if float(item["id"]) <= replayed_through:
+                    continue
+            except (ValueError, TypeError):
+                log.warning("Discarding SSE event with invalid ID for %s", run_id)
+                continue
             yield item
             if item.get("event") in ("run_finished", "complete"):
                 break
@@ -236,69 +374,385 @@ async def stream_events(run_id: str) -> EventSourceResponse:
 # Run Artifact Getters
 # ---------------------------------------------------------------------------
 
-@app.get("/runs/{run_id}")
+
 @app.get("/api/runs/{run_id}")
 async def get_run(run_id: str) -> dict[str, Any]:
-    settings = get_settings()
-    run_dir = settings.runs_dir / run_id
+    run_dir = _run_path(run_id)
     if not run_dir.exists():
         raise HTTPException(status_code=404, detail=f"Run {run_id} not found on disk")
 
     state_path = run_dir / "run_state.json"
-    state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
-    
+    state: dict[str, Any] = (
+        json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
+    )
+
     docs_dir = run_dir / "docs"
     files = [f.name for f in docs_dir.iterdir() if f.is_file()] if docs_dir.exists() else []
 
-    return {"run_id": run_id, "state": state, "files": files, "status": "running"}
+    status = "pending"
+    stages = state.get("stages", [])
+    if state.get("blocked"):
+        status = "blocked"
+    elif stages and all(s.get("status") == "done" for s in stages):
+        status = "completed"
+    elif any(s.get("status") == "failed" for s in stages):
+        status = "failed"
+    elif state.get("paused_at_checkpoint"):
+        status = "paused"
+    elif state.get("interrupted"):
+        status = "interrupted"
+    elif (
+        any(s.get("status") == "running" for s in stages)
+        or run_id in _ACTIVE_TASKS
+        and not _ACTIVE_TASKS[run_id].done()
+    ):
+        status = "running"
+
+    has_agent = (run_dir / "agent_final.json").exists()
+    approval_path = run_dir / "approval.json"
+    approved = False
+    if approval_path.exists():
+        try:
+            approval = json.loads(approval_path.read_text(encoding="utf-8"))
+            approved = (
+                approval.get("event") == "human_approval"
+                and approval.get("reviewer") == "human"
+                and isinstance(approval.get("approved_at"), (int, float))
+            )
+        except (json.JSONDecodeError, OSError):
+            log.warning("Invalid approval record for run %s", run_id)
+
+    config_path = run_dir / "run_config.json"
+    config = json.loads(config_path.read_text(encoding="utf-8")) if config_path.exists() else {}
+    return {
+        "run_id": run_id,
+        "state": state,
+        "files": files,
+        "status": status,
+        "hasAgent": has_agent,
+        "approved": approved,
+        "budget_tokens": config.get("budget_tokens", 200000),
+    }
 
 
-@app.get("/runs/{run_id}/scorecard")
+@app.post("/api/runs/{run_id}/approve")
+async def approve_run_checkpoint(run_id: str) -> dict[str, str]:
+    run_dir = _run_path(run_id)
+    if not run_dir.exists():
+        raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
+    state_path = run_dir / "run_state.json"
+    if not state_path.exists():
+        raise HTTPException(status_code=409, detail="Run is not paused for approval.")
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    if not state.get("paused_at_checkpoint") or state.get("approved"):
+        raise HTTPException(status_code=409, detail="Run is not paused for approval.")
+
+    approval_file = run_dir / "approval.json"
+    approval = {
+        "event": "human_approval",
+        "approved_at": time.time(),
+        "reviewer": "human",
+    }
+    approval_file.write_text(json.dumps(approval, indent=2), encoding="utf-8")
+    state["approved"] = True
+    state["paused_at_checkpoint"] = False
+    state_path.write_text(json.dumps(state, indent=2), encoding="utf-8")
+    with (run_dir / "trace.jsonl").open("a", encoding="utf-8") as trace:
+        trace.write(
+            json.dumps(
+                {
+                    "timestamp": approval["approved_at"],
+                    "event": "human_approval",
+                    "data": {"reviewer": "human"},
+                }
+            )
+            + "\n"
+        )
+    await _emit_event(run_id, "checkpoint_resumed", {"approved_by": "human"})
+    return {"status": "approved", "run_id": run_id}
+
+
+@app.post("/api/runs/{run_id}/cancel")
+async def cancel_run(run_id: str) -> dict[str, str]:
+    run_dir = _run_path(run_id)
+    if not run_dir.exists():
+        raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
+
+    (run_dir / "cancelled.flag").write_text("cancelled", encoding="utf-8")
+    if run_id in _ACTIVE_TASKS:
+        _ACTIVE_TASKS[run_id].cancel()
+    await _emit_event(run_id, "run_cancelled", {"run_id": run_id})
+    return {"status": "cancelled", "run_id": run_id}
+
+
+@app.post("/api/runs/{run_id}/resume")
+async def resume_run(run_id: str) -> dict[str, str]:
+    settings = get_settings()
+    run_dir = _run_path(run_id)
+    if not run_dir.exists():
+        raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
+    if run_id in _ACTIVE_TASKS and not _ACTIVE_TASKS[run_id].done():
+        raise HTTPException(status_code=409, detail="Run is already active.")
+
+    (run_dir / "cancelled.flag").unlink(missing_ok=True)
+    config_path = run_dir / "run_config.json"
+    config: dict[str, Any] = {}
+    if config_path.exists():
+        config_data = json.loads(config_path.read_text(encoding="utf-8"))
+        if isinstance(config_data, dict):
+            config = config_data
+    max_rounds = config.get("max_rounds", settings.max_optimizer_iterations)
+    if not isinstance(max_rounds, int) or isinstance(max_rounds, bool) or not 1 <= max_rounds <= 3:
+        raise HTTPException(status_code=422, detail="max_rounds must be between 1 and 3.")
+    resume_settings = settings.model_copy(
+        update={
+            "default_model": config.get("builder_model", settings.default_model),
+            "judge_model": config.get("judge_model", settings.judge_model),
+            "max_optimizer_iterations": max_rounds,
+        }
+    )
+    llm = OllamaClient(base_url=settings.ollama_base_url, timeout=settings.request_timeout)
+    verify_llm_production_guard(llm)
+
+    orchestrator = Orchestrator(
+        run_dir=run_dir,
+        llm=llm,
+        settings=resume_settings,
+        resume=True,
+        review_requirements=config.get("review_requirements", False),
+    )
+
+    async def _execute_pipeline() -> None:
+        try:
+            async for event in orchestrator.run():
+                await _emit_event(
+                    run_id,
+                    event.event,
+                    event.data,
+                    event_id=str(event.timestamp),
+                )
+        except Exception as exc:
+            log.exception("Resumed pipeline execution failed for %s", run_id)
+            await _emit_event(run_id, "stage_failed", {"error": str(exc)})
+
+    task = asyncio.create_task(_execute_pipeline())
+    _ACTIVE_TASKS[run_id] = task
+    return {"status": "resumed", "run_id": run_id}
+
+
 @app.get("/api/runs/{run_id}/scorecard")
 async def get_scorecard(run_id: str) -> dict[str, Any]:
-    settings = get_settings()
-    path = settings.runs_dir / run_id / "scorecard.json"
+    run_dir = _run_path(run_id)
+    path = run_dir / "scorecard.json"
     if not path.exists():
-        # Fallback to judge_report.json if present
-        jpath = settings.runs_dir / run_id / "judge_report.json"
-        if jpath.exists():
-            return json.loads(jpath.read_text(encoding="utf-8"))
         raise HTTPException(status_code=404, detail="Scorecard not yet generated for this run")
-    return json.loads(path.read_text(encoding="utf-8"))
+    scorecard = cast(dict[str, Any], json.loads(path.read_text(encoding="utf-8")))
+    judge_path = run_dir / "judge_report.json"
+    if judge_path.exists():
+        judge_report = json.loads(judge_path.read_text(encoding="utf-8"))
+        eval_path = run_dir / "evalset.json"
+        eval_cases = (
+            json.loads(eval_path.read_text(encoding="utf-8")).get("cases", [])
+            if eval_path.exists()
+            else []
+        )
+        eval_by_id = {case.get("id"): case for case in eval_cases if isinstance(case, dict)}
+        type_distribution = {"answerable": 0, "out_of_scope": 0, "edge": 0}
+        for case in eval_by_id.values():
+            case_type = case.get("case_type")
+            if case_type in type_distribution:
+                type_distribution[case_type] += 1
+        scorecard["eval_set_summary"] = {
+            "total_cases": len(eval_cases),
+            "type_distribution": type_distribution,
+        }
+        case_results = []
+        for result in judge_report.get("cases", []):
+            if not isinstance(result, dict):
+                continue
+            eval_case = eval_by_id.get(result.get("case_id"), {})
+            rubric_meta = result.get("rubric_meta", {})
+            case_results.append(
+                {
+                    **result,
+                    "question": eval_case.get("question", result.get("question", "")),
+                    "expected_facts": eval_case.get("key_facts", []),
+                    "source_doc": eval_case.get("source_doc", ""),
+                    "judge_raw_output": (
+                        rubric_meta.get("raw_output", {}) if isinstance(rubric_meta, dict) else {}
+                    ),
+                }
+            )
+        scorecard["case_results"] = case_results
+        scorecard["judge_unavailable_count"] = judge_report.get("summary", {}).get(
+            "judge_unavailable_count", 0
+        )
+    optimizer_path = run_dir / "optimizer_status.json"
+    if optimizer_path.exists():
+        scorecard["optimizer_status"] = json.loads(optimizer_path.read_text(encoding="utf-8"))
+    return scorecard
 
 
-@app.get("/runs/{run_id}/changelog")
 @app.get("/api/runs/{run_id}/changelog")
 async def get_changelog(run_id: str) -> list[dict[str, Any]]:
-    settings = get_settings()
-    path = settings.runs_dir / run_id / "optimizer_changelog.json"
+    path = _run_path(run_id) / "optimizer_changelog.json"
     if not path.exists():
         return []
-    return json.loads(path.read_text(encoding="utf-8"))
+    return cast(list[dict[str, Any]], json.loads(path.read_text(encoding="utf-8")))
 
 
-@app.get("/runs/{run_id}/report")
+@app.get("/api/runs/{run_id}/requirements")
+async def get_requirements(run_id: str) -> dict[str, Any]:
+    path = _run_path(run_id) / "requirements.json"
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="requirements.json not yet generated")
+    return cast(dict[str, Any], json.loads(path.read_text(encoding="utf-8")))
+
+
+@app.put("/api/runs/{run_id}/requirements")
+async def update_requirements(run_id: str, payload: dict[str, Any]) -> dict[str, str]:
+    run_dir = _run_path(run_id)
+    state_path = run_dir / "run_state.json"
+    if not state_path.exists():
+        raise HTTPException(status_code=404, detail="Run not found")
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    if not state.get("paused_at_checkpoint"):
+        raise HTTPException(status_code=409, detail="Requirements can only be edited while paused.")
+    try:
+        requirements = Requirements.model_validate(payload)
+    except ValidationError as exc:
+        raise HTTPException(status_code=422, detail="Invalid requirements payload.") from exc
+    path = run_dir / "requirements.json"
+    path.write_text(requirements.model_dump_json(indent=2), encoding="utf-8")
+    requirement_lines = [
+        f"# Agent Requirements: {requirements.scope}",
+        f"- **Audience**: {requirements.audience}",
+        f"- **Tone**: {requirements.tone}",
+        "",
+        "## Must Answer Topics:",
+        *[f"- {topic}" for topic in requirements.must_answer_topics],
+        "",
+        "## Must Refuse Topics:",
+        *[f"- {topic}" for topic in requirements.must_refuse_topics],
+        "",
+        "## Open Risks:",
+        *[f"- {risk}" for risk in requirements.open_risks],
+    ]
+    (run_dir / "requirements.md").write_text("\n".join(requirement_lines), encoding="utf-8")
+    await _emit_event(run_id, "requirements_updated", {"run_id": run_id})
+    return {"status": "updated", "run_id": run_id}
+
+
+@app.get("/api/runs/{run_id}/evalset")
+async def get_evalset(run_id: str) -> dict[str, Any]:
+    path = _run_path(run_id) / "evalset.json"
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="evalset.json not yet generated")
+    return cast(dict[str, Any], json.loads(path.read_text(encoding="utf-8")))
+
+
+@app.get("/api/runs/{run_id}/results")
+async def get_results(run_id: str) -> dict[str, Any]:
+    run_dir = _run_path(run_id)
+    for name in ("results.json", "eval_results.json", "scorecard.json"):
+        path = run_dir / name
+        if path.exists():
+            return cast(dict[str, Any], json.loads(path.read_text(encoding="utf-8")))
+    raise HTTPException(status_code=404, detail="Evaluation results not yet generated")
+
+
+@app.get("/api/runs/{run_id}/trace")
+async def get_trace(run_id: str) -> list[dict[str, Any]]:
+    path = _run_path(run_id) / "trace.jsonl"
+    if not path.exists():
+        return []
+    traces: list[dict[str, Any]] = []
+    for line_number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        if line.strip():
+            try:
+                entry = json.loads(line)
+            except json.JSONDecodeError as exc:
+                log.warning("Ignoring invalid trace JSON at %s:%d: %s", path, line_number, exc)
+                continue
+            if isinstance(entry, dict):
+                traces.append(entry)
+            else:
+                log.warning("Ignoring non-object trace entry at %s:%d", path, line_number)
+    return traces
+
+
 @app.get("/api/runs/{run_id}/report")
 async def get_report(run_id: str) -> dict[str, str]:
-    settings = get_settings()
-    path = settings.runs_dir / run_id / "report.md"
+    path = _run_path(run_id) / "report.md"
     if not path.exists():
         raise HTTPException(status_code=404, detail="report.md not yet generated")
     return {"content": path.read_text(encoding="utf-8")}
 
 
 # ---------------------------------------------------------------------------
-# Interactive Chat Endpoint
+# Interactive Chat Endpoints (Server-Side Session Persistence)
 # ---------------------------------------------------------------------------
 
-@app.post("/runs/{run_id}/chat")
+
+@app.get("/api/runs/{run_id}/chat")
+async def list_chat_sessions(run_id: str) -> list[dict[str, Any]]:
+    chat_dir = _run_path(run_id) / "chat"
+    if not chat_dir.exists():
+        return []
+    sessions = []
+    for p in sorted(chat_dir.glob("*.jsonl"), key=lambda f: f.stat().st_mtime, reverse=True):
+        lines = [line for line in p.read_text(encoding="utf-8").splitlines() if line.strip()]
+        last_msg = ""
+        if lines:
+            try:
+                last_entry = json.loads(lines[-1])
+            except json.JSONDecodeError as exc:
+                log.warning("Invalid final chat message in %s: %s", p, exc)
+            else:
+                if isinstance(last_entry, dict):
+                    last_msg = str(last_entry.get("content", ""))[:100]
+        sessions.append(
+            {
+                "session_id": p.stem,
+                "message_count": len(lines),
+                "last_message": last_msg,
+                "updated_at": p.stat().st_mtime,
+            }
+        )
+    return sessions
+
+
+@app.get("/api/runs/{run_id}/chat/{session_id}")
+async def get_chat_session(run_id: str, session_id: str) -> dict[str, Any]:
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", session_id):
+        raise HTTPException(status_code=400, detail="Invalid chat session ID.")
+    session_file = _run_path(run_id) / "chat" / f"{session_id}.jsonl"
+    if not session_file.exists():
+        return {"session_id": session_id, "messages": []}
+    messages: list[dict[str, Any]] = []
+    for line_number, line in enumerate(session_file.read_text(encoding="utf-8").splitlines(), 1):
+        if line.strip():
+            try:
+                message = json.loads(line)
+            except json.JSONDecodeError as exc:
+                log.error("Invalid chat message in %s:%d: %s", session_file, line_number, exc)
+                raise HTTPException(
+                    status_code=500, detail="Chat history could not be read."
+                ) from exc
+            if not isinstance(message, dict):
+                log.error("Non-object chat message in %s:%d", session_file, line_number)
+                raise HTTPException(status_code=500, detail="Chat history could not be read.")
+            messages.append(message)
+    return {"session_id": session_id, "messages": messages}
+
+
 @app.post("/api/runs/{run_id}/chat")
 async def chat_with_agent(
     run_id: str,
-    payload: dict[str, Any],
+    payload: ChatRequest,
 ) -> EventSourceResponse:
     settings = get_settings()
-    run_dir = settings.runs_dir / run_id
+    run_dir = _run_path(run_id)
     if not run_dir.exists():
         raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
 
@@ -308,64 +762,149 @@ async def chat_with_agent(
         if v_agents:
             agent_path = v_agents[-1]
         else:
-            raise HTTPException(status_code=404, detail=f"No compiled agent definition found in {run_id}")
+            raise HTTPException(
+                status_code=404, detail=f"No compiled agent definition found in {run_id}"
+            )
 
-    message = payload.get("message", "").strip()
-    session_id = payload.get("session_id", "default")
+    message = payload.message.strip()
+    session_id = payload.session_id
+    if not isinstance(session_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", session_id):
+        raise HTTPException(status_code=400, detail="Invalid chat session ID.")
     if not message:
         raise HTTPException(status_code=400, detail="Message cannot be empty")
 
-    # Load or initialize chat runner
-    if run_id not in _CHAT_RUNNERS:
+    chat_dir = run_dir / "chat"
+    chat_dir.mkdir(parents=True, exist_ok=True)
+    session_file = chat_dir / f"{session_id}.jsonl"
+
+    user_record = {
+        "id": str(uuid.uuid4())[:8],
+        "role": "user",
+        "content": message,
+        "timestamp": time.time(),
+    }
+    # Load or initialize chat runner with HybridRetriever
+    runner_key = f"{run_id}:{session_id}"
+    if runner_key not in _CHAT_RUNNERS:
         agent_def = AgentDefinition(**json.loads(agent_path.read_text(encoding="utf-8")))
+        retriever = HybridRetriever.load(run_dir)
         llm = OllamaClient(
             base_url=settings.ollama_base_url,
             timeout=settings.request_timeout,
         )
         verify_llm_production_guard(llm)
-        _CHAT_RUNNERS[run_id] = ChatRunner(
-            agent=agent_def,
-            llm=llm,
-            docs_dir=run_dir / "docs",
+        run_config_path = run_dir / "run_config.json"
+        run_config = (
+            json.loads(run_config_path.read_text(encoding="utf-8"))
+            if run_config_path.exists()
+            else {}
         )
+        chat_model = run_config.get("builder_model", settings.default_model)
+        runner = ChatRunner(
+            definition=agent_def,
+            retriever=retriever,
+            client=llm,
+            model=chat_model,
+        )
+        if session_file.exists():
+            saved_records: list[dict[str, Any]] = []
+            for line in session_file.read_text(encoding="utf-8").splitlines():
+                if not line.strip():
+                    continue
+                try:
+                    saved_record = json.loads(line)
+                except json.JSONDecodeError:
+                    log.warning("Skipping malformed chat history line for %s", session_id)
+                    continue
+                if (
+                    isinstance(saved_record, dict)
+                    and saved_record.get("role") in {"user", "assistant"}
+                    and isinstance(saved_record.get("content"), str)
+                ):
+                    saved_records.append(saved_record)
+            if (
+                saved_records
+                and saved_records[-1].get("role") == "user"
+                and saved_records[-1].get("content") == message
+            ):
+                saved_records.pop()
+            runner.history = [
+                Message(
+                    role="assistant" if record["role"] == "assistant" else "user",
+                    content=record["content"],
+                )
+                for record in saved_records
+            ]
+        _CHAT_RUNNERS[runner_key] = runner
 
-    runner = _CHAT_RUNNERS[run_id]
+    runner = _CHAT_RUNNERS[runner_key]
+    with session_file.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(user_record) + "\n")
 
-    async def chat_generator():
+    async def chat_generator() -> AsyncIterator[dict[str, str]]:
         try:
-            # Yield token stream followed by completion event
-            answer, citations, tool_calls, refused = await runner.answer(message)
-            
-            # Send tokens in chunks for natural stream
+            chat_resp = await runner.chat(message)
+            contract = chat_resp.contract
+            answer = contract.answer
+            raw_citations = contract.citations
+            citations = [c.model_dump() if hasattr(c, "model_dump") else c for c in raw_citations]
+            tool_calls = contract.tool_calls_made
+            refused = contract.refusal_flag
+
+            # Stream words with slight delay for responsive UX
             words = answer.split(" ")
             for i, word in enumerate(words):
                 token = word if i == 0 else " " + word
                 yield {"event": "token", "data": json.dumps({"token": token})}
-                await asyncio.sleep(0.02)
+                await asyncio.sleep(0.015)
 
-            # Emit final structured payload
+            # Save assistant record to session file
+            assistant_record = {
+                "id": str(uuid.uuid4())[:8],
+                "role": "assistant",
+                "content": answer,
+                "citations": citations,
+                "tool_calls": tool_calls,
+                "refused": refused,
+                "timestamp": time.time(),
+            }
+            with session_file.open("a", encoding="utf-8") as f:
+                f.write(json.dumps(assistant_record) + "\n")
+
+            # Final payload
             yield {
                 "event": "done",
-                "data": json.dumps({
-                    "answer": answer,
-                    "citations": citations,
-                    "tool_calls": tool_calls,
-                    "refused": refused,
-                }),
+                "data": json.dumps(
+                    {
+                        "answer": answer,
+                        "citations": citations,
+                        "tool_calls": tool_calls,
+                        "refused": refused,
+                        "session_id": session_id,
+                    }
+                ),
             }
-        except Exception as exc:
+        except Exception:
             log.exception("Chat execution error")
             yield {
                 "event": "error",
-                "data": json.dumps({"error": str(exc)}),
+                "data": json.dumps({"error": "The agent could not respond. Please retry."}),
             }
 
     return EventSourceResponse(chat_generator())
 
 
-@app.delete("/runs/{run_id}/chat/{session_id}")
 @app.delete("/api/runs/{run_id}/chat/{session_id}")
 async def reset_chat_session(run_id: str, session_id: str) -> dict[str, str]:
-    if session_id in _CHAT_SESSIONS:
-        del _CHAT_SESSIONS[session_id]
-    return {"status": "reset", "session_id": session_id}
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", session_id):
+        raise HTTPException(status_code=400, detail="Invalid chat session ID.")
+    session_file = _run_path(run_id) / "chat" / f"{session_id}.jsonl"
+    if session_file.exists():
+        try:
+            session_file.unlink()
+        except Exception as e:
+            log.warning("Could not delete session file: %s", e)
+    runner_key = f"{run_id}:{session_id}"
+    if runner_key in _CHAT_RUNNERS:
+        _CHAT_RUNNERS[runner_key].reset()
+    return {"status": "deleted", "session_id": session_id}

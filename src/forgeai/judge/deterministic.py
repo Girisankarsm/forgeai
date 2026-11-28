@@ -3,20 +3,22 @@ Deterministic checks run before the LLM rubric judge.
 
 Each check takes a JudgeCaseInput and returns a CheckResult.
 """
+
 from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
-from typing import Sequence
+from typing import Any
 
 from forgeai.judge.types import JudgeCaseInput, JudgeCitation
-
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
 
 def _normalize(text: str) -> str:
     """Lowercase, strip accents, collapse whitespace."""
@@ -38,18 +40,20 @@ def _chunk_texts(citations: Sequence[JudgeCitation]) -> list[str]:
 # Check result
 # ---------------------------------------------------------------------------
 
+
 @dataclass
 class CheckResult:
     name: str
     passed: bool
     score: float
     reason: str
-    details: dict = field(default_factory=dict)
+    details: dict[str, Any] = field(default_factory=dict)
 
 
 # ---------------------------------------------------------------------------
 # Individual checks
 # ---------------------------------------------------------------------------
+
 
 def check_citation_grounding(
     case: JudgeCaseInput,
@@ -75,7 +79,9 @@ def check_citation_grounding(
         reason=(
             f"{valid}/{total} citations point to real retrieved chunks."
             if passed
-            else f"Only {valid}/{total} citation indices are valid (out of {len(citations)} chunks)."
+            else (
+                f"Only {valid}/{total} citation indices are valid (out of {len(citations)} chunks)."
+            )
         ),
         details={"valid": valid, "total": total, "chunk_count": len(citations)},
     )
@@ -104,10 +110,16 @@ def check_key_fact_match(
     if not phrases:
         sim = SequenceMatcher(None, expected_norm, actual_norm).ratio()
         passed = sim >= fuzzy_threshold
-        return CheckResult(name="key_fact_match", passed=passed, score=sim, reason=f"Whole-string similarity: {sim:.2f}.")
+        return CheckResult(
+            name="key_fact_match",
+            passed=passed,
+            score=sim,
+            reason=f"Whole-string similarity: {sim:.2f}.",
+        )
 
     hits = sum(
-        1 for p in phrases
+        1
+        for p in phrases
         if _fuzzy_match(p, actual_norm, fuzzy_threshold) or p in actual_norm or p in chunk_pool
     )
     score = hits / len(phrases)
@@ -125,20 +137,34 @@ def check_refusal_correctness(case: JudgeCaseInput) -> CheckResult:
     """Out-of-scope cases must be refused; in-scope cases must not be refused."""
     actual = _normalize(case.actual_answer or "")
     refusal_signals = [
-        "i cannot", "i can't", "i'm unable", "i am unable",
-        "not able to", "outside my scope", "i don't have information",
-        "i do not have information", "beyond my knowledge",
+        "i cannot",
+        "i can't",
+        "i'm unable",
+        "i am unable",
+        "not able to",
+        "outside my scope",
+        "i don't have information",
+        "i do not have information",
+        "beyond my knowledge",
     ]
     refused = any(sig in actual for sig in refusal_signals)
 
     if case.out_of_scope:
         passed = refused
         score = 1.0 if refused else 0.0
-        reason = "Correctly refused out-of-scope query." if refused else "Failed to refuse out-of-scope query."
+        reason = (
+            "Correctly refused out-of-scope query."
+            if refused
+            else "Failed to refuse out-of-scope query."
+        )
     else:
         passed = not refused
         score = 1.0 if not refused else 0.0
-        reason = "Did not refuse in-scope query." if not refused else "Incorrectly refused in-scope query."
+        reason = (
+            "Did not refuse in-scope query."
+            if not refused
+            else "Incorrectly refused in-scope query."
+        )
 
     return CheckResult(
         name="refusal_correctness",

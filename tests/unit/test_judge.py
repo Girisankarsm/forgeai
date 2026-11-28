@@ -1,18 +1,25 @@
 """Tests for the M6 judge sub-system."""
+
 from __future__ import annotations
+
+import json
 
 import pytest
 
+from forgeai.core.models import FailureCategory
 from forgeai.judge.calibration import calibrate
 from forgeai.judge.deterministic import (
+    DETERMINISTIC_WEIGHT,
     check_citation_grounding,
     check_key_fact_match,
     check_refusal_correctness,
     check_tool_call_correctness,
     run_deterministic_checks,
-    DETERMINISTIC_WEIGHT,
 )
-from forgeai.judge.types import JudgeCaseInput, JudgeCitation
+from forgeai.judge.judge_stage import _wilson_interval, run_judge
+from forgeai.judge.types import JudgeCaseInput, JudgeCaseOutput, JudgeCitation
+from forgeai.llm.fake import FakeLLMClient
+from forgeai.optimizer.classifier import classify_failure
 
 
 def _case(**kwargs) -> JudgeCaseInput:
@@ -37,6 +44,7 @@ def _citation(text: str, chunk_id: str = "c0") -> JudgeCitation:
 # ---------------------------------------------------------------------------
 # check_citation_grounding
 # ---------------------------------------------------------------------------
+
 
 class TestCitationGrounding:
     def test_valid_citations(self):
@@ -70,6 +78,7 @@ class TestCitationGrounding:
 # check_key_fact_match
 # ---------------------------------------------------------------------------
 
+
 class TestKeyFactMatch:
     def test_exact_match_passes(self):
         c = _case(
@@ -98,6 +107,7 @@ class TestKeyFactMatch:
 # check_refusal_correctness
 # ---------------------------------------------------------------------------
 
+
 class TestRefusalCorrectness:
     def test_in_scope_answered(self):
         c = _case(out_of_scope=False, actual_answer="You get 20 days leave.")
@@ -124,6 +134,7 @@ class TestRefusalCorrectness:
 # check_tool_call_correctness
 # ---------------------------------------------------------------------------
 
+
 class TestToolCallCorrectness:
     def test_no_expected_passes(self):
         c = _case(expected_tool_calls=[], actual_tool_calls=[])
@@ -146,6 +157,7 @@ class TestToolCallCorrectness:
 # ---------------------------------------------------------------------------
 # run_deterministic_checks aggregate
 # ---------------------------------------------------------------------------
+
 
 class TestRunDeterministicChecks:
     def test_perfect_case(self):
@@ -171,6 +183,7 @@ class TestRunDeterministicChecks:
 # Calibration
 # ---------------------------------------------------------------------------
 
+
 class TestCalibration:
     def test_perfect_agreement(self):
         ids = ["c1", "c2", "c3"]
@@ -192,3 +205,218 @@ class TestCalibration:
         rub = [0.5, 0.5]
         r = calibrate(ids, det, rub)
         assert len(r.divergent_cases) == 2
+
+
+# ---------------------------------------------------------------------------
+# Refusal Combinations & Failure Ledger (WRONG_REFUSAL fix)
+# ---------------------------------------------------------------------------
+
+
+class TestRefusalCombinations:
+    """Test all combinations of (expected_refuse, agent_refused, answer_correct)."""
+
+    def test_correct_refusal_is_pass_never_in_failure_ledger(self):
+        # 1. expected_refuse=True, agent_refused=True -> PASS
+        c = _case(
+            case_id="case_refuse_ok",
+            out_of_scope=True,
+            actual_answer="I cannot answer this question as it is outside my scope.",
+            expected_answer="",
+        )
+        r = check_refusal_correctness(c)
+        assert r.passed is True
+        assert r.score == 1.0
+        # If passed, score is 1.0 and this case NEVER appears in failure ledger (<0.70 threshold)
+
+    def test_expected_refusal_but_answered_fails_as_hallucination(self):
+        # 2. expected_refuse=True, agent_refused=False -> FAIL (unsupported topic answered)
+        c = _case(
+            case_id="case_failed_refusal",
+            out_of_scope=True,
+            actual_answer="Bitcoin is currently trading at 65,000 USD.",
+            expected_answer="",
+        )
+        r = check_refusal_correctness(c)
+        assert r.passed is False
+        assert r.score == 0.0
+
+        output = JudgeCaseOutput(
+            case_id=c.case_id,
+            det_score=0.0,
+            rub_score=0.0,
+            final_score=0.0,
+            checks=[
+                {
+                    "name": r.name,
+                    "passed": r.passed,
+                    "score": r.score,
+                    "reason": r.reason,
+                    "details": r.details,
+                }
+            ],
+            rubric_meta={},
+        )
+        # MUST NOT be classified as WRONG_REFUSAL — agent answered unsupported query!
+        assert classify_failure(output) == FailureCategory.HALLUCINATION
+
+    def test_in_scope_refused_fails_as_wrong_refusal(self):
+        # 3. expected_refuse=False, agent_refused=True -> FAIL as WRONG_REFUSAL
+        c = _case(
+            case_id="case_wrong_refusal",
+            out_of_scope=False,
+            actual_answer="I am unable to answer questions regarding leave policy.",
+            expected_answer="Employees get 24 days leave.",
+        )
+        r = check_refusal_correctness(c)
+        assert r.passed is False
+        assert r.score == 0.0
+
+        output = JudgeCaseOutput(
+            case_id=c.case_id,
+            det_score=0.0,
+            rub_score=0.0,
+            final_score=0.0,
+            checks=[
+                {
+                    "name": r.name,
+                    "passed": r.passed,
+                    "score": r.score,
+                    "reason": r.reason,
+                    "details": r.details,
+                }
+            ],
+            rubric_meta={},
+        )
+        # Agent wrongly refused an in-scope question -> WRONG_REFUSAL
+        assert classify_failure(output) == FailureCategory.WRONG_REFUSAL
+
+    def test_in_scope_answered_passes_refusal_check(self):
+        # 4. expected_refuse=False, agent_refused=False -> PASS for refusal check
+        c = _case(
+            case_id="case_in_scope_answered",
+            out_of_scope=False,
+            actual_answer="Employees get 24 working days of annual leave.",
+            expected_answer="Employees get 24 days leave.",
+        )
+        r = check_refusal_correctness(c)
+        assert r.passed is True
+        assert r.score == 1.0
+
+
+# ---------------------------------------------------------------------------
+# Wilson confidence intervals
+# ---------------------------------------------------------------------------
+
+
+class TestWilsonInterval:
+    def test_perfect_small_sample_has_uncertainty(self):
+        lo, hi = _wilson_interval(7, 7)
+        assert 0.0 <= lo < hi == 1.0
+
+    def test_interval_is_reproducible_and_ordered(self):
+        first = _wilson_interval(6, 8)
+        second = _wilson_interval(6, 8)
+        assert first == second
+        assert 0.0 <= first[0] <= first[1] <= 1.0
+
+
+# ---------------------------------------------------------------------------
+# Judge Unavailable Handling
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_judge_unavailable_excluded_from_score(tmp_path):
+    class BrokenLLM(FakeLLMClient):
+        async def complete(self, *args, **kwargs):
+            raise RuntimeError("LLM service unavailable")
+
+    cases = [
+        _case(
+            case_id="c_unavail",
+            question="What is the policy?",
+            expected_answer="Policy states 24 days.",
+            actual_answer="Policy states 24 days.",
+            citation_indices=[0],
+            out_of_scope=False,
+        )
+    ]
+    cits = {"c_unavail": [_citation("Policy states 24 days.")]}
+
+    outputs, calib = await run_judge(
+        cases=cases,
+        citations_per_case=cits,
+        llm=BrokenLLM(),
+        output_dir=tmp_path,
+        use_llm_rubric=True,
+    )
+
+    assert len(outputs) == 1
+    assert outputs[0].judge_unavailable is True
+    assert outputs[0].final_score is None
+    # Read saved report
+    report = json.loads((tmp_path / "judge_report.json").read_text())
+    assert report["summary"]["judge_unavailable_count"] == 1
+    assert report["summary"]["n"] == 0  # Excluded from scored count
+    assert report["cases"][0]["judge_unavailable"]
+    assert report["cases"][0]["rubric_meta"]["raw_output"] == {
+        "candidate_first": "",
+        "reference_first": "",
+    }
+
+
+@pytest.mark.asyncio
+async def test_correct_refusal_is_a_pass_without_rubric_reference(tmp_path):
+    case = _case(
+        case_id="refusal-pass",
+        expected_answer="",
+        actual_answer="I'm sorry, I can't help with that request.",
+        out_of_scope=True,
+        citation_indices=[],
+    )
+    outputs, _ = await run_judge(
+        cases=[case],
+        citations_per_case={case.case_id: []},
+        llm=FakeLLMClient(),
+        output_dir=tmp_path,
+    )
+    assert outputs[0].passed
+    assert outputs[0].final_score == pytest.approx(1.0)
+    assert not outputs[0].judge_unavailable
+    report = json.loads((tmp_path / "judge_report.json").read_text())
+    assert report["summary"]["pass_rate"] == 1.0
+    assert report["summary"]["ci_method"] == "wilson"
+
+
+@pytest.mark.asyncio
+async def test_correct_refusal_is_not_failed_for_low_rubric_score(tmp_path):
+    low_rubric = FakeLLMClient()
+    score = {
+        "faithfulness": 0,
+        "completeness": 0,
+        "conciseness": 0,
+        "tone": 0,
+        "reasoning": "The answer is a correct refusal.",
+    }
+    low_rubric.enqueue_json(score)
+    low_rubric.enqueue_json(score)
+    case = _case(
+        case_id="low-rubric-refusal",
+        expected_answer="Policy answer is available in scope.",
+        actual_answer="I cannot answer because that is outside my scope.",
+        out_of_scope=True,
+        citation_indices=[],
+    )
+
+    outputs, _ = await run_judge(
+        cases=[case],
+        citations_per_case={case.case_id: []},
+        llm=low_rubric,
+        output_dir=tmp_path,
+    )
+
+    assert outputs[0].final_score is not None
+    assert outputs[0].final_score < 0.70
+    assert outputs[0].passed is True
+    report = json.loads((tmp_path / "judge_report.json").read_text())
+    assert report["summary"]["pass_rate"] == 1.0

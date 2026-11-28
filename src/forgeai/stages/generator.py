@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -28,17 +29,19 @@ from forgeai.tools.validator import validate_tool_selection
 if TYPE_CHECKING:
     from forgeai.llm.base import LLMClient
 
+log = logging.getLogger(__name__)
+
 
 class AgentGeneratorLLMOutput(BaseModel):
-    name: str = "Assistant"
+    name: str
     system_prompt: str
     chunk_size: int = Field(default=512, ge=64, le=4096)
     chunk_overlap: int = Field(default=64, ge=0, le=512)
     top_k: int = Field(default=5, ge=1, le=50)
     hybrid_alpha: float = Field(default=0.5, ge=0.0, le=1.0)
     min_score: float = Field(default=0.0, ge=0.0, le=1.0)
-    proposed_tools: list[ToolRef] = Field(default_factory=list)
-    refusal_policy: str = "Refuse any request not grounded in the source documentation."
+    proposed_tools: list[ToolRef]
+    refusal_policy: str
 
 
 @dataclass
@@ -89,8 +92,8 @@ class AgentGeneratorStage:
             try:
                 data = json.loads(out_file.read_text())
                 return AgentDefinition.model_validate(data)
-            except Exception:
-                pass
+            except (OSError, ValueError, TypeError) as exc:
+                log.warning("Cached agent definition is invalid and will be regenerated: %s", exc)
 
         registry = input.registry or get_default_tool_registry()
 
@@ -138,26 +141,13 @@ class AgentGeneratorStage:
             stage=self.name,
             run_dir=run_dir,
             max_retries=settings.max_retries,
-            fallback=AgentGeneratorLLMOutput(
-                name="ForgeAssistant",
-                system_prompt=(
-                    f"You are an assistant for {input.requirements.scope}. "
-                    f"Audience: {input.requirements.audience}. Tone: {input.requirements.tone}. "
-                    "Base answers on retrieved evidence. Refuse unsupported questions."
-                ),
-                proposed_tools=[],
-                refusal_policy="Refuse requests outside scope or unsupported by documentation.",
-            ),
         )
 
-        parsed = (
-            llm_out
-            if not isinstance(llm_out, StageFailure)
-            else AgentGeneratorLLMOutput(
-                name="ForgeAssistant",
-                system_prompt=f"You are an assistant for {input.requirements.scope}.",
+        if isinstance(llm_out, StageFailure):
+            raise RuntimeError(
+                f"Agent generation failed: {llm_out.last_validation_error or llm_out.reason}"
             )
-        )
+        parsed = llm_out
 
         # Two-step tool validation: Reject ungrounded tools deterministically
         val_result = validate_tool_selection(

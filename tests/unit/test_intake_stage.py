@@ -12,6 +12,23 @@ from forgeai.stages.intake import IntakeInput, IntakeInterviewerStage
 
 
 @pytest.mark.asyncio
+async def test_intake_propagates_model_failure_instead_of_inventing_requirements(tmp_path: Path):
+    class BrokenLLM(FakeLLMClient):
+        async def complete(self, *args, **kwargs):
+            raise RuntimeError("model unavailable")
+
+    with pytest.raises(RuntimeError, match="Intake failed"):
+        await IntakeInterviewerStage().run(
+            IntakeInput(brief="A policy assistant."),
+            run_dir=tmp_path,
+            client=BrokenLLM(),
+            settings=Settings(max_retries=0),
+        )
+
+    assert not (tmp_path / "requirements.json").exists()
+
+
+@pytest.mark.asyncio
 async def test_intake_stage_auto_mode(tmp_path: Path):
     stage = IntakeInterviewerStage()
     fake_llm = FakeLLMClient()

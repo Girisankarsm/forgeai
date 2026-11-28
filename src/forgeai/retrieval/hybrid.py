@@ -144,6 +144,7 @@ class HybridRetriever:
                 pass  # Fall back smoothly to BM25
 
         # 3. Reciprocal Rank Fusion
+        max_possible_rrf = (1.0 - hybrid_alpha) / (self.k_rrf + 1) + hybrid_alpha / (self.k_rrf + 1)
         scores: list[tuple[int, float]] = []
         for idx in range(n_docs):
             bm25_r = bm25_ranks.get(idx)
@@ -153,24 +154,22 @@ class HybridRetriever:
             dense_contrib = hybrid_alpha / (self.k_rrf + dense_r) if dense_r else 0.0
 
             rrf_score = bm25_contrib + dense_contrib
-            if rrf_score >= min_score:
-                scores.append((idx, rrf_score))
+            normalized_score = (
+                min(1.0, rrf_score / max_possible_rrf) if max_possible_rrf > 0 else 0.0
+            )
+            if normalized_score >= min_score:
+                scores.append((idx, normalized_score))
 
         # Sort descending by score
         scores.sort(key=lambda x: x[1], reverse=True)
 
-        # Normalize scores to 0.0 - 1.0 range
-        max_possible_rrf = (1.0 - hybrid_alpha) / (self.k_rrf + 1) + hybrid_alpha / (self.k_rrf + 1)
         results: list[RetrievedChunk] = []
 
-        for idx, raw_score in scores[:top_k]:
-            normalized_score = (
-                min(1.0, raw_score / max_possible_rrf) if max_possible_rrf > 0 else 0.0
-            )
+        for idx, norm_score in scores[:top_k]:
             results.append(
                 RetrievedChunk(
                     chunk=self.chunks[idx],
-                    score=float(normalized_score),
+                    score=float(norm_score),
                     bm25_rank=bm25_ranks.get(idx),
                     dense_rank=dense_ranks.get(idx),
                 )

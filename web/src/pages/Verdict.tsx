@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { useParams, Link } from "react-router-dom";
 import Tag from "@/ui/Tag";
 import LedgerRow from "@/ui/LedgerRow";
@@ -6,6 +6,15 @@ import SlideOver from "@/ui/SlideOver";
 import ScoreBars from "@/ui/ScoreBars";
 import Button from "@/ui/Button";
 import SourceBadge from "@/ui/SourceBadge";
+import { API_BASE } from "@/api/client";
+import {
+  fetchJson,
+  isJsonObject,
+  jsonArray,
+  jsonBoolean,
+  jsonNumber,
+  jsonString,
+} from "@/api/json";
 
 interface FailureCase {
   id: string;
@@ -19,22 +28,121 @@ interface FailureCase {
   judgeVerdict: string;
   judgeConfidence: number;
   needsReview: boolean;
+  rawJudgeOutput: string;
+}
+
+interface ScoreIteration {
+  iteration: number;
+  score_mean: number;
+  score_ci_low: number;
+  score_ci_high: number;
+  n_cases: number;
+  n_passed: number;
+  pass_rate: number;
+  n_failing: number;
+  judge_agreement: number;
+  per_category: Record<string, number>;
 }
 
 interface ScorecardData {
   run_id: string;
   final_score: number;
-  iterations: {
-    iteration: number;
-    score_mean: number;
-    score_ci_low: number;
-    score_ci_high: number;
-    n_cases: number;
-    n_failing: number;
-    judge_agreement: number;
-    per_category: Record<string, number>;
-  }[];
-  case_results?: any[];
+  iterations: ScoreIteration[];
+  case_results: Record<string, unknown>[];
+  judge_unavailable_count: number;
+  optimizer_status: { stop_reason: string; rounds_run: number };
+  eval_set_summary: {
+    total_cases: number;
+    type_distribution: Record<string, number>;
+  };
+}
+
+function stringList(value: unknown): string[] {
+  return jsonArray(value).filter((item): item is string => typeof item === "string");
+}
+
+function parseScorecard(value: unknown): ScorecardData | null {
+  if (!isJsonObject(value) || typeof value.final_score !== "number") return null;
+  const iterations = jsonArray(value.iterations).flatMap((raw): ScoreIteration[] => {
+    if (!isJsonObject(raw)) return [];
+    const categoryCounts = isJsonObject(raw.per_category) ? raw.per_category : {};
+    return [
+      {
+        iteration: jsonNumber(raw.iteration),
+        score_mean: jsonNumber(raw.score_mean),
+        score_ci_low: jsonNumber(raw.score_ci_low),
+        score_ci_high: jsonNumber(raw.score_ci_high),
+        n_cases: jsonNumber(raw.n_cases),
+        n_passed: jsonNumber(raw.n_passed),
+        pass_rate: jsonNumber(raw.pass_rate),
+        n_failing: jsonNumber(raw.n_failing),
+        judge_agreement: jsonNumber(raw.judge_agreement),
+        per_category: Object.fromEntries(
+          Object.entries(categoryCounts).flatMap(([key, count]) =>
+            typeof count === "number" ? [[key, count]] : [],
+          ),
+        ),
+      },
+    ];
+  });
+  const optimizerStatus = isJsonObject(value.optimizer_status) ? value.optimizer_status : {};
+  const evalSetSummary = isJsonObject(value.eval_set_summary) ? value.eval_set_summary : {};
+  const rawDistribution = isJsonObject(evalSetSummary.type_distribution)
+    ? evalSetSummary.type_distribution
+    : {};
+  return {
+    run_id: jsonString(value.run_id),
+    final_score: value.final_score,
+    iterations,
+    case_results: jsonArray(value.case_results).filter(isJsonObject),
+    judge_unavailable_count: jsonNumber(value.judge_unavailable_count),
+    optimizer_status: {
+      stop_reason: jsonString(optimizerStatus.stop_reason),
+      rounds_run: jsonNumber(optimizerStatus.rounds_run),
+    },
+    eval_set_summary: {
+      total_cases: jsonNumber(evalSetSummary.total_cases),
+      type_distribution: Object.fromEntries(
+        Object.entries(rawDistribution).flatMap(([key, count]) =>
+          typeof count === "number" ? [[key, count]] : [],
+        ),
+      ),
+    },
+  };
+}
+
+function toFailureCase(raw: Record<string, unknown>): FailureCase | null {
+  if (raw.passed === true || raw.judge_unavailable === true) return null;
+  const checks = jsonArray(raw.checks).filter(isJsonObject);
+  const rubric = isJsonObject(raw.rubric_meta) ? raw.rubric_meta : {};
+  const chunkResults = jsonArray(raw.retrieved_chunks).flatMap((chunk) => {
+    if (!isJsonObject(chunk)) return [];
+    return [
+      {
+        file: jsonString(chunk.source_file, jsonString(chunk.file, "document")),
+        text: jsonString(chunk.text),
+        isGold: chunk.is_gold === true,
+      },
+    ];
+  });
+  return {
+    id: jsonString(raw.case_id, "unknown-case"),
+    question: jsonString(raw.question, `Evaluation Case ${jsonString(raw.case_id)}`),
+    category: jsonString(raw.failure_category, "other"),
+    likelyCause:
+      checks
+        .map((check) => jsonString(check.reason))
+        .filter(Boolean)
+        .join("; ") || "Failed validation gates",
+    expectedFacts: stringList(raw.expected_facts),
+    sourceDoc: jsonString(raw.source_doc, "documentation"),
+    actualAnswer: jsonString(raw.actual_answer),
+    retrievedChunks: chunkResults,
+    judgeVerdict: jsonString(raw.judge_verdict, "Unresolved failure"),
+    judgeConfidence: jsonNumber(raw.judge_confidence, 1),
+    needsReview: jsonBoolean(raw.needs_human_review),
+    rawJudgeOutput: JSON.stringify(rubric.raw_output ?? ""),
+  };
 }
 
 export default function Verdict() {
@@ -53,34 +161,19 @@ export default function Verdict() {
     }
 
     setLoading(true);
-    fetch(`http://localhost:8000/api/runs/${runId}/scorecard`)
-      .then((res) => {
-        if (!res.ok) throw new Error("Scorecard not found");
-        return res.json();
-      })
+    fetchJson(`${API_BASE}/runs/${runId}/scorecard`)
       .then((data) => {
-        setScorecard(data);
-        // Process actual case results from scorecard
-        if (data.case_results) {
-          const mappedFailures: FailureCase[] = data.case_results
-            .filter((c: any) => !c.correct || !c.grounded || c.score < 0.7)
-            .map((c: any) => ({
-              id: c.case_id,
-              question: c.question || `Evaluation Case ${c.case_id}`,
-              category: c.failure_category || "other",
-              likelyCause: c.reasons?.join("; ") || "Failed validation gates",
-              expectedFacts: c.expected_facts || [],
-              sourceDoc: c.source_doc || "documentation",
-              actualAnswer: c.actual_answer || "",
-              retrievedChunks: c.retrieved_chunks || [],
-              judgeVerdict: c.judge_verdict || "Unresolved failure",
-              judgeConfidence: c.judge_confidence || 1.0,
-              needsReview: c.needs_human_review || false,
-            }));
-          setFailures(mappedFailures);
-        }
+        const parsed = parseScorecard(data);
+        if (!parsed) throw new Error("The scorecard data is invalid.");
+        setScorecard(parsed);
+        setFailures(
+          parsed.case_results
+            .map(toFailureCase)
+            .filter((item): item is FailureCase => item !== null),
+        );
       })
-      .catch(() => {
+      .catch((error: unknown) => {
+        console.warn("Could not load scorecard:", error);
         setScorecard(null);
         setFailures([]);
       })
@@ -126,18 +219,29 @@ export default function Verdict() {
     );
   }
 
-  const finalScorePercent = Math.round((scorecard.final_score || 0) * 100);
+  const finalScorePercent = (scorecard.final_score || 0) * 100;
   const lastIter = scorecard.iterations?.[scorecard.iterations.length - 1];
   const totalCases = lastIter?.n_cases ?? 0;
+  const evalCaseCount = scorecard.eval_set_summary.total_cases || totalCases;
   const failingCases = lastIter?.n_failing ?? failures.length;
 
-  const barEntries = (scorecard.iterations || []).map((it) => ({
-    label: `v${it.iteration}`,
+  // Always include V0 (baseline, iteration=0 or the first entry) and all subsequent iterations.
+  // If the optimizer never ran (only 1 iteration), still label it "v0 (baseline)".
+  const rawIters = scorecard.iterations || [];
+  const barEntries = rawIters.map((it, idx) => ({
+    label: idx === 0 ? "v0" : `v${it.iteration}`,
     score: it.score_mean,
+    passRate: it.pass_rate,
     ciLow: it.score_ci_low,
     ciHigh: it.score_ci_high,
-    isFinal: it.iteration === (scorecard.iterations.length - 1),
+    isFinal: idx === rawIters.length - 1,
   }));
+  const noOptimizerRan = rawIters.length <= 1;
+  const noOptimizerReason =
+    scorecard.optimizer_status.stop_reason || "The optimizer stopped before producing a patch.";
+
+  // Suspiciously-perfect guard: score >= 95% or fewer than 20 cases
+  const isSuspiciouslyPerfect = finalScorePercent >= 95 || evalCaseCount < 20;
 
   const filteredFailures = failures.filter((f) => {
     const matchesCat = filterCategory === "all" || f.category === filterCategory;
@@ -190,12 +294,41 @@ export default function Verdict() {
               Optimization Progression
             </h2>
             <p className="text-13 font-mono text-ink-soft">
-              Bootstrap 95% confidence intervals across optimizer iterations.
+              Mean case score with the Wilson 95% interval for the pass rate.
             </p>
           </div>
           <ScoreBars entries={barEntries} />
+          <div className="border-t border-ink pt-3 font-mono text-11 text-ink-soft">
+            Eval set: {evalCaseCount} cases (
+            {Object.entries(scorecard.eval_set_summary.type_distribution)
+              .map(([type, count]) => `${type}: ${count}`)
+              .join(", ") || "type breakdown unavailable"}
+            ); {totalCases} judgeable.
+          </div>
+          {noOptimizerRan && (
+            <p className="font-mono text-13 text-ink-soft border-2 border-ink p-3">
+              ⚙ No optimizer patch was run — {noOptimizerReason.replaceAll("_", " ")}.
+            </p>
+          )}
+          {scorecard.judge_unavailable_count > 0 && (
+            <p role="status" className="font-mono text-13 text-ink-soft border-2 border-ink p-3">
+              Judge unavailable for {scorecard.judge_unavailable_count} case(s); excluded from scoring.
+            </p>
+          )}
         </div>
       </div>
+
+      {/* Suspiciously-perfect warning */}
+      {isSuspiciouslyPerfect && (
+        <div className="border-2 border-amber-600 bg-amber-50 p-4 font-mono text-13 text-amber-900 flex flex-col gap-1">
+          <span className="font-bold uppercase tracking-widest">⚠ Suspiciously Perfect</span>
+          <span>
+            suspiciously perfect: eval set small or easy — score = {finalScorePercent}% with n = {evalCaseCount} evaluation cases ({totalCases} judgeable).
+            Eval set may be too small or too easy. Add more diverse, adversarial,
+            and multi-document cases before treating this as a trustworthy result.
+          </span>
+        </div>
+      )}
 
       {/* Failure Ledger Section */}
       <div className="flex flex-col gap-6">
@@ -280,6 +413,14 @@ export default function Verdict() {
               <span className="font-mono text-11 uppercase tracking-widest text-ink-soft">Judge Reason</span>
               <p className="font-mono text-13 text-ink mt-1">{selectedCase.likelyCause}</p>
             </div>
+            <details className="border border-ink p-3">
+              <summary className="font-mono text-11 uppercase tracking-widest cursor-pointer">
+                Raw judge output
+              </summary>
+              <pre className="mt-2 overflow-auto whitespace-pre-wrap font-mono text-11">
+                {selectedCase.rawJudgeOutput || "No raw judge output was recorded."}
+              </pre>
+            </details>
           </div>
         )}
       </SlideOver>

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -23,9 +24,11 @@ if TYPE_CHECKING:
     from forgeai.llm.base import LLMClient
     from forgeai.retrieval.hybrid import HybridRetriever
 
+log = logging.getLogger(__name__)
+
 
 class EntailmentCheckOutput(BaseModel):
-    status: CoverageStatus = CoverageStatus.SUPPORTED
+    status: CoverageStatus
     rationale: str = Field(default="")
 
 
@@ -60,10 +63,14 @@ class GroundabilityGuardStage:
                 data = json.loads(cache_file.read_text())
                 summary = GroundabilitySummary.model_validate(data)
                 return GroundabilityOutput(summary=summary, updated_requirements=input.requirements)
-            except Exception:
-                pass
+            except (OSError, ValueError, TypeError) as exc:
+                log.warning("Cached groundability data is invalid and will be regenerated: %s", exc)
 
-        topics = list(input.requirements.must_answer_topics)
+        topics = list(
+            dict.fromkeys(
+                [*input.requirements.must_answer_topics, *input.requirements.must_refuse_topics]
+            )
+        )
         coverages: list[TopicCoverage] = []
         unsupported_topics: list[str] = []
 
@@ -121,20 +128,15 @@ class GroundabilityGuardStage:
                 stage=self.name,
                 run_dir=run_dir,
                 max_retries=settings.max_retries,
-                fallback=EntailmentCheckOutput(
-                    status=CoverageStatus.SUPPORTED if top_score > 0.4 else CoverageStatus.PARTIAL,
-                    rationale="Evaluated via retrieval score heuristic.",
-                ),
             )
 
-            status = CoverageStatus.SUPPORTED
-            rationale = "Adequately covered in documents."
-
-            if not isinstance(entailment, StageFailure):
-                status = entailment.status
-                rationale = entailment.rationale
-            else:
-                status = CoverageStatus.SUPPORTED if top_score > 0.5 else CoverageStatus.PARTIAL
+            if isinstance(entailment, StageFailure):
+                raise RuntimeError(
+                    f"Groundability check failed for '{topic}': "
+                    f"{entailment.last_validation_error or entailment.reason}"
+                )
+            status = entailment.status
+            rationale = entailment.rationale
 
             if status == CoverageStatus.UNSUPPORTED:
                 unsupported_topics.append(topic)
@@ -152,7 +154,7 @@ class GroundabilityGuardStage:
         n_unsupported = len(unsupported_topics)
         total_topics = len(topics)
         blocked = n_unsupported > 0 and (total_topics > 0 and n_unsupported == total_topics)
-        warn = n_unsupported > 0 and not blocked
+        warn = n_unsupported > 0
 
         summary = GroundabilitySummary(
             topics=coverages,
@@ -161,12 +163,15 @@ class GroundabilityGuardStage:
         )
 
         # Move UNSUPPORTED topics from must_answer to must_refuse
-        new_must_answer = [t for t in topics if t not in unsupported_topics]
+        new_must_answer = [
+            topic
+            for topic in input.requirements.must_answer_topics
+            if topic not in unsupported_topics
+        ]
         new_must_refuse = list(input.requirements.must_refuse_topics)
         for ut in unsupported_topics:
-            rule = f"{ut} (unsupported by provided documentation)"
-            if rule not in new_must_refuse:
-                new_must_refuse.append(rule)
+            if ut not in new_must_refuse:
+                new_must_refuse.append(ut)
 
         updated_reqs = Requirements(
             scope=input.requirements.scope,
@@ -176,7 +181,7 @@ class GroundabilityGuardStage:
             must_refuse_topics=new_must_refuse,
             assumptions=input.requirements.assumptions,
             open_risks=input.requirements.open_risks
-            + ([f"{len(unsupported_topics)} topics lack document backing"] if warn else []),
+            + ([f"Unsupported requested topics: {', '.join(unsupported_topics)}"] if warn else []),
         )
 
         # Persist summary

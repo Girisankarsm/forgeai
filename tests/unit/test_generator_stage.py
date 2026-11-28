@@ -18,6 +18,31 @@ from forgeai.tools.registry import get_default_tool_registry
 
 
 @pytest.mark.asyncio
+async def test_generator_propagates_model_failure_without_canned_agent(tmp_path: Path):
+    class BrokenLLM(FakeLLMClient):
+        async def complete(self, *args, **kwargs):
+            raise RuntimeError("model unavailable")
+
+    requirements = Requirements(
+        scope="HR policy assistant",
+        audience="employees",
+        tone="concise",
+    )
+    with pytest.raises(RuntimeError, match="Agent generation failed"):
+        await AgentGeneratorStage().run(
+            GeneratorInput(
+                requirements=requirements,
+                groundability=GroundabilitySummary(),
+            ),
+            run_dir=tmp_path,
+            client=BrokenLLM(),
+            settings=Settings(max_retries=0),
+        )
+
+    assert not (tmp_path / "agent_v0.json").exists()
+
+
+@pytest.mark.asyncio
 async def test_agent_generator_attaches_only_valid_tools(tmp_path: Path):
     stage = AgentGeneratorStage()
     fake_llm = FakeLLMClient()

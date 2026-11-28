@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -114,12 +114,17 @@ class AgentDefinition(BaseModel):
 class EvalCase(BaseModel):
     id: str
     question: str
+    case_type: Literal["answerable", "out_of_scope", "edge"] = "answerable"
+    edge_type: str = ""
     expected_answer: str = ""
     key_facts: list[str] = Field(default_factory=list)
     supporting_quote: str = ""
     source_doc: str = ""
+    source_docs: list[str] = Field(default_factory=list)
+    supporting_quotes: dict[str, str] = Field(default_factory=dict)
     is_out_of_scope: bool = False
     is_adversarial: bool = False
+    must_refuse: bool = False
 
 
 class FailureCategory(StrEnum):
@@ -142,6 +147,7 @@ class CaseResult(BaseModel):
     failure_category: FailureCategory | None = None
     needs_human_review: bool = False
     judge_confidence: float = Field(default=1.0, ge=0.0, le=1.0)
+    judge_unavailable: bool = False
 
 
 class IterationScore(BaseModel):
@@ -150,8 +156,11 @@ class IterationScore(BaseModel):
     score_ci_low: float = Field(ge=0.0, le=1.0)
     score_ci_high: float = Field(ge=0.0, le=1.0)
     n_cases: int
+    n_passed: int = 0
+    pass_rate: float = Field(default=0.0, ge=0.0, le=1.0)
     n_failing: int
     judge_agreement: float = Field(ge=0.0, le=1.0)
+    judge_unavailable_count: int = 0
     per_category: dict[str, int] = Field(default_factory=dict)
 
 
@@ -159,6 +168,7 @@ class Scorecard(BaseModel):
     run_id: str
     iterations: list[IterationScore] = Field(default_factory=list)
     final_score: float = Field(ge=0.0, le=1.0)
+    ci_seed: int = 42
 
 
 # ---------------------------------------------------------------------------
@@ -207,6 +217,7 @@ class StageState(BaseModel):
     started_at: datetime | None = None
     finished_at: datetime | None = None
     error: str | None = None
+    input_hash: str | None = None
 
 
 class RunState(BaseModel):
@@ -218,3 +229,6 @@ class RunState(BaseModel):
     total_latency_ms: float = 0.0
     blocked: bool = False
     warn: bool = False
+    interrupted: bool = False
+    paused_at_checkpoint: bool = False
+    approved: bool = False

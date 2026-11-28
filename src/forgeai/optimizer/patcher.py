@@ -4,12 +4,12 @@ Patch generator.
 Given categorised failures, produces a list of PatchOperation objects
 targeting specific fields of an AgentDefinition.
 """
+
 from __future__ import annotations
 
 from collections import Counter
 
 from forgeai.core.models import AgentDefinition, FailureCategory, PatchOperation
-
 
 # Tune amounts
 _TOP_K_INCREMENT = 2
@@ -62,7 +62,10 @@ def generate_patches(
             PatchOperation(
                 op="add_prompt_rule",
                 path="system_prompt",
-                value="Always cite your sources. Never assert facts not found in the retrieved documents.",
+                value=(
+                    "Always cite your sources. Never assert facts not found in the retrieved "
+                    "documents."
+                ),
                 targets_failure_ids=failure_ids,
                 rationale=(
                     f"Reduce hallucination rate ({counts[FailureCategory.HALLUCINATION]} case(s)): "
@@ -93,7 +96,8 @@ def generate_patches(
                 path="refusal_policy",
                 value=(
                     agent.refusal_policy
-                    + " Additionally: refuse any query that does not map directly to a supported topic."
+                    + " Additionally: refuse any query that does not map directly to a supported "
+                    "topic."
                 ).strip(),
                 targets_failure_ids=failure_ids,
                 rationale=(

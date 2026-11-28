@@ -1,10 +1,19 @@
-import React, { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { useParams, Link } from "react-router-dom";
 import Tag from "@/ui/Tag";
 import LedgerRow from "@/ui/LedgerRow";
 import DiffView from "@/ui/DiffView";
 import SourceBadge from "@/ui/SourceBadge";
 import Button from "@/ui/Button";
+import { API_BASE } from "@/api/client";
+import {
+  fetchJson,
+  isJsonObject,
+  jsonArray,
+  jsonBoolean,
+  jsonNumber,
+  jsonString,
+} from "@/api/json";
 
 interface DiffLine {
   type: "added" | "removed" | "unchanged";
@@ -39,29 +48,32 @@ export default function Diffs() {
     }
 
     setLoading(true);
-    fetch(`http://localhost:8000/api/runs/${runId}/changelog`)
-      .then((res) => {
-        if (!res.ok) throw new Error("Changelog not found");
-        return res.json();
-      })
-      .then((data: any[]) => {
+    fetchJson(`${API_BASE}/runs/${runId}/changelog`)
+      .then((data) => {
         if (!active) return;
-        const formatted: OptimizerDiffEntry[] = data.map((entry, idx) => {
-          const patch = entry.patches?.[0] || {};
+        const formatted: OptimizerDiffEntry[] = jsonArray(data).flatMap((raw, idx) => {
+          if (!isJsonObject(raw)) return [];
+          const patches = jsonArray(raw.patches);
+          const patch = patches.length > 0 && isJsonObject(patches[0]) ? patches[0] : {};
+          const failuresTargeted = jsonArray(raw.failure_ids_addressed).filter(
+            (failureId): failureId is string => typeof failureId === "string",
+          );
+          const iteration = jsonNumber(raw.iteration, idx + 1);
+          const path = jsonString(patch.path, "definition");
           return {
             id: `diff-${idx + 1}`,
-            iteration: entry.iteration || idx + 1,
-            operation: patch.op || "patch",
-            path: patch.path || "definition",
-            reason: patch.rationale || "Automated optimizer patch",
-            failuresTargeted: entry.failure_ids_addressed || [],
-            scoreBefore: entry.score_before || 0.0,
-            scoreAfter: entry.score_after || 0.0,
-            kept: entry.kept !== false,
-            rollbackReason: entry.rollback_reason,
+            iteration,
+            operation: jsonString(patch.op, "patch"),
+            path,
+            reason: jsonString(patch.rationale, "Automated optimizer patch"),
+            failuresTargeted,
+            scoreBefore: jsonNumber(raw.score_before),
+            scoreAfter: jsonNumber(raw.score_after),
+            kept: jsonBoolean(raw.kept, true),
+            rollbackReason: jsonString(raw.rollback_reason) || undefined,
             diffLines: [
-              { type: "unchanged", content: `// Iteration ${entry.iteration}` },
-              { type: "added", content: `+ ${patch.path}: ${JSON.stringify(patch.value)}` },
+              { type: "unchanged", content: `// Iteration ${iteration}` },
+              { type: "added", content: `+ ${path}: ${JSON.stringify(patch.value)}` },
             ],
           };
         });
@@ -70,7 +82,8 @@ export default function Diffs() {
           setActiveDiffId(formatted[0].id);
         }
       })
-      .catch(() => {
+      .catch((error: unknown) => {
+        console.warn("Could not load optimizer changelog:", error);
         if (active) setDiffs([]);
       })
       .finally(() => {

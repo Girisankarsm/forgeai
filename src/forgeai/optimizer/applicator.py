@@ -4,6 +4,7 @@ Patch applicator.
 Applies a list of PatchOperation objects to an AgentDefinition,
 returning a new (frozen) AgentDefinition with incremented iteration counter.
 """
+
 from __future__ import annotations
 
 import logging

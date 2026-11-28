@@ -7,9 +7,48 @@ import pytest
 from forgeai.core.models import CoverageStatus, Requirements
 from forgeai.ingest.chunking import Chunk
 from forgeai.llm.fake import FakeLLMClient
-from forgeai.retrieval.hybrid import HybridRetriever
+from forgeai.retrieval.hybrid import HybridRetriever, RetrievedChunk
 from forgeai.settings import Settings
 from forgeai.stages.groundability import GroundabilityGuardStage, GroundabilityInput
+
+
+@pytest.mark.asyncio
+async def test_groundability_propagates_judge_failure_without_heuristic_support(
+    tmp_path: Path,
+):
+    class BrokenLLM(FakeLLMClient):
+        async def complete(self, *args, **kwargs):
+            raise RuntimeError("model unavailable")
+
+    chunk = Chunk(
+        chunk_id="hr#1",
+        source_file="handbook.txt",
+        text="Employees receive 20 days paid vacation annually.",
+        span_start=0,
+        span_end=50,
+    )
+
+    class StaticRetriever:
+        async def retrieve(self, **kwargs):
+            return [RetrievedChunk(chunk=chunk, score=0.9)]
+
+    retriever = StaticRetriever()
+    requirements = Requirements(
+        scope="HR assistant",
+        audience="employees",
+        tone="helpful",
+        must_answer_topics=["Employees receive 20 days paid vacation annually"],
+    )
+
+    with pytest.raises(RuntimeError, match="Groundability check failed"):
+        await GroundabilityGuardStage().run(
+            GroundabilityInput(requirements=requirements, retriever=retriever),
+            run_dir=tmp_path,
+            client=BrokenLLM(),
+            settings=Settings(max_retries=0),
+        )
+
+    assert not (tmp_path / "groundability.json").exists()
 
 
 @pytest.mark.asyncio
@@ -54,9 +93,11 @@ async def test_groundability_guard_identifies_unsupported_and_refuses(tmp_path: 
     out = await stage.run(inp, run_dir=tmp_path, client=fake_llm, settings=settings)
 
     # 1. Check summary
-    assert len(out.summary.topics) == 2
+    assert len(out.summary.topics) == 3
     crypto_cov = next(t for t in out.summary.topics if "crypto" in t.topic)
     assert crypto_cov.status == CoverageStatus.UNSUPPORTED
+    legal_cov = next(t for t in out.summary.topics if "legal liability" in t.topic)
+    assert legal_cov.status == CoverageStatus.UNSUPPORTED
 
     vacation_cov = next(t for t in out.summary.topics if "vacation" in t.topic)
     assert vacation_cov.status == CoverageStatus.SUPPORTED

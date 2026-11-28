@@ -78,7 +78,7 @@ async def structured_call(
     stage: str = "unknown",
     run_dir: Path | None = None,
     max_retries: int = 2,
-    fallback: T | None = None,
+    temperature: float = 0.0,
 ) -> T | StageFailure:
     """Call the LLM and return a validated instance of `schema`.
 
@@ -94,7 +94,7 @@ async def structured_call(
             resp: LLMResponse = await client.complete(
                 messages,
                 model=model,
-                temperature=0.0,
+                temperature=temperature,
                 response_format=schema,
             )
         except Exception as exc:
@@ -227,10 +227,6 @@ async def structured_call(
             stage=stage,
             error=str(repair_exc)[:200],
         )
-
-    if fallback is not None:
-        log.warning("structured_call.using_fallback", stage=stage)
-        return fallback
 
     return StageFailure(
         stage=stage,

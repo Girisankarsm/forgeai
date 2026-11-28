@@ -112,3 +112,51 @@ def test_pair_9_nonexistent_tool_rejected():
     assert len(result.accepted) == 0
     assert len(result.rejected) == 1
     assert "does not exist in registry" in result.rejected[0].reason
+
+
+# 10. HR Policy Assistant + Current Date Tool (Unjustified) -> REJECTED
+def test_pair_10_hr_and_current_date_unjustified_rejected():
+    brief = (
+        "Shore-staff HR policy advisor for Meridian Marine Services. "
+        "Answers leave entitlement, sick leave, and benefits."
+    )
+    result = _run_val(brief, "current_date", "May be needed for checking dates")
+    assert len(result.accepted) == 0
+    assert len(result.rejected) == 1
+    assert "rejected" in result.rejected[0].reason.lower()
+
+
+# 11. Ship-spares procurement + CSV Lookup + Calculator -> ACCEPTED (both tools justified)
+def test_pair_11_ship_spares_csv_and_calculator_accepted():
+    brief = (
+        "Ship-spares procurement assistant for parts catalogue lookups "
+        "and calculating total order prices and discounts."
+    )
+    doc = LoadedDocument(
+        filename="spares.csv",
+        content="part_id,desc,price\n101,pump,500.0",
+        doc_type="csv",
+        size_bytes=100,
+    )
+    req = Requirements(
+        scope=brief,
+        audience="procurement officers",
+        tone="professional",
+        must_answer_topics=[brief],
+    )
+    proposed = [
+        ToolRef(
+            name="csv_lookup", justification="Look up parts in catalogue", requirement_ref="req-1"
+        ),
+        ToolRef(
+            name="calculator",
+            justification="Calculate order totals and pricing",
+            requirement_ref="req-2",
+        ),
+    ]
+    result = validate_tool_selection(brief, req, proposed, REGISTRY, documents=[doc])
+    assert len(result.accepted) == 2
+    assert len(result.rejected) == 0
+    names = {t.name for t in result.accepted}
+    assert "csv_lookup" in names
+    assert "calculator" in names
