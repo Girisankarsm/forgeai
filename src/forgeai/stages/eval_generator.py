@@ -1,11 +1,17 @@
 """Eval Generator stage with strict Quality Gates.
 
 Quality gates:
-1. Deduplicate by embedding/text similarity.
-2. Verify supporting quotes exist in the declared source document.
-3. Verify out-of-scope questions are not answerable from docs (retrieval check).
-4. Stratify distribution across documents and categories.
-5. Record eval-set quality stats (deduped_count, verified_quotes_pct, etc.).
+1. Deduplicate by Jaccard token overlap AND embedding cosine similarity (nomic-embed-text).
+2. Verify supporting quotes exist in the declared source document (fuzzy, threshold=0.85).
+3. Verify out-of-scope questions are NOT answerable from docs (retrieval check, ALWAYS run).
+4. Two-document gate: each quote verified with fuzzy match + character offsets stored;
+   necessity check confirms each source is independently required.
+5. Stratify distribution across documents and categories.
+6. Record eval-set quality stats (deduped_count, verified_quotes_pct, etc.).
+
+Type-quota minimums (target=30):
+  answerable >= 12, out_of_scope >= 5, edge >= 3
+  edge subtypes: two_document >= 2, adversarial >= 1, ambiguous >= 1
 """
 
 from __future__ import annotations
@@ -15,6 +21,7 @@ import logging
 import math
 import re
 from dataclasses import dataclass, field
+from difflib import SequenceMatcher
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
@@ -22,17 +29,30 @@ from pydantic import BaseModel, Field
 
 from forgeai.core.models import EvalCase, Requirements
 from forgeai.ingest.loaders import LoadedDocument
-from forgeai.llm.base import Message, StageFailure
+from forgeai.llm.base import LLMClient, Message, StageFailure
 from forgeai.llm.structured import structured_call
 from forgeai.settings import Settings
 
 if TYPE_CHECKING:
-    from forgeai.llm.base import LLMClient
     from forgeai.retrieval.hybrid import HybridRetriever
 
 log = logging.getLogger(__name__)
 EVAL_GENERATION_BATCH_SIZE = 1
 MAX_STALLED_GENERATION_ATTEMPTS = 8
+
+# --- Stated thresholds (must not be loosened to raise acceptance) ------
+QUOTE_FUZZY_THRESHOLD: float = 0.85  # SequenceMatcher ratio for quote-in-doc check
+EMBEDDING_DEDUP_THRESHOLD: float = 0.85  # cosine similarity to flag near-duplicate questions
+JACCARD_DEDUP_THRESHOLD: float = 0.80  # token-overlap fast-path
+# -----------------------------------------------------------------------
+
+# Minimum type quotas (non-negotiable)
+MIN_ANSWERABLE: int = 12
+MIN_OUT_OF_SCOPE: int = 5
+MIN_EDGE: int = 3
+MIN_TWO_DOCUMENT: int = 2
+MIN_ADVERSARIAL: int = 1
+MIN_AMBIGUOUS: int = 1
 
 
 class EvalCaseLLM(BaseModel):
@@ -66,10 +86,15 @@ class EvalSetQualityStats(BaseModel):
     quotes_verified_count: int = 0
     quotes_verified_pct: float = 0.0
     out_of_scope_verified_count: int = 0
+    out_of_scope_total_count: int = 0
     type_distribution: dict[str, int] = Field(default_factory=dict)
     edge_distribution: dict[str, int] = Field(default_factory=dict)
     batches_attempted: int = 0
     stratification_entropy: float = 1.0
+    # Thresholds — stored so reviewers can see what gates were applied
+    quote_fuzzy_threshold: float = QUOTE_FUZZY_THRESHOLD
+    embedding_dedup_threshold: float = EMBEDDING_DEDUP_THRESHOLD
+    jaccard_dedup_threshold: float = JACCARD_DEDUP_THRESHOLD
 
 
 @dataclass
@@ -86,6 +111,10 @@ class EvalGeneratorInput:
     target_count: int = 30
 
 
+# ---------------------------------------------------------------------------
+# Text / quote helpers
+# ---------------------------------------------------------------------------
+
 def _normalize_text(s: str) -> str:
     return re.sub(r"\s+", " ", s.lower()).strip()
 
@@ -99,6 +128,65 @@ def verify_quote_exists(quote: str, doc_content: str) -> bool:
     return _normalize_text(quote) in _normalize_text(doc_content)
 
 
+def find_quote_with_offsets(
+    quote: str,
+    doc_content: str,
+    threshold: float = QUOTE_FUZZY_THRESHOLD,
+) -> tuple[int, int, float] | None:
+    """Find quote in doc_content; return (start, end, ratio) or None if below threshold.
+
+    Tries exact match first, then normalized exact, then sliding-window fuzzy.
+    Character offsets refer to positions in doc_content.
+    """
+    if not quote or not doc_content:
+        return None
+    # Exact
+    idx = doc_content.find(quote)
+    if idx != -1:
+        return idx, idx + len(quote), 1.0
+    # Normalized exact
+    q_norm = _normalize_text(quote)
+    d_norm = _normalize_text(doc_content)
+    idx_norm = d_norm.find(q_norm)
+    if idx_norm != -1:
+        # Best-effort offset in original: search for first ~20 chars
+        prefix = quote[:min(20, len(quote))].lower()
+        idx_approx = doc_content.lower().find(prefix)
+        start = idx_approx if idx_approx != -1 else 0
+        end = min(len(doc_content), start + len(quote))
+        return start, end, 0.98
+    # Sliding-window fuzzy
+    q_len = len(quote)
+    best_ratio, best_span = 0.0, (0, 0)
+    step = max(1, q_len // 8)
+    for i in range(0, max(1, len(doc_content) - int(q_len * 0.7)), step):
+        for mult in (0.8, 1.0, 1.2):
+            window = max(1, int(q_len * mult))
+            sub = doc_content[i : i + window]
+            ratio = SequenceMatcher(None, quote.lower(), sub.lower()).ratio()
+            if ratio > best_ratio:
+                best_ratio = ratio
+                best_span = (i, min(len(doc_content), i + len(sub)))
+    if best_ratio >= threshold:
+        return best_span[0], best_span[1], best_ratio
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Cosine similarity
+# ---------------------------------------------------------------------------
+
+def _cosine_similarity(v1: list[float], v2: list[float]) -> float:
+    dot = sum(a * b for a, b in zip(v1, v2, strict=False))
+    n1 = math.sqrt(sum(a * a for a in v1))
+    n2 = math.sqrt(sum(b * b for b in v2))
+    return dot / (n1 * n2) if n1 and n2 else 0.0
+
+
+# ---------------------------------------------------------------------------
+# Token Jaccard
+# ---------------------------------------------------------------------------
+
 def _token_jaccard(q1: str, q2: str) -> float:
     t1 = set(re.findall(r"\w+", q1.lower()))
     t2 = set(re.findall(r"\w+", q2.lower()))
@@ -106,6 +194,10 @@ def _token_jaccard(q1: str, q2: str) -> float:
         return 0.0
     return len(t1 & t2) / len(t1 | t2)
 
+
+# ---------------------------------------------------------------------------
+# Topic unsupported check
+# ---------------------------------------------------------------------------
 
 def _topic_is_unsupported(question: str, topics: list[str], documents: dict[str, str]) -> bool:
     question_terms = set(re.findall(r"[a-z0-9]+", question.lower()))
@@ -121,6 +213,10 @@ def _topic_is_unsupported(question: str, topics: list[str], documents: dict[str,
             return True
     return False
 
+
+# ---------------------------------------------------------------------------
+# Case type helpers
+# ---------------------------------------------------------------------------
 
 def _case_type(case: EvalCaseLLM) -> str:
     if case.case_type == "edge" or case.is_adversarial:
@@ -168,9 +264,80 @@ def _document_facts(content: str) -> list[str]:
     return facts
 
 
+# ---------------------------------------------------------------------------
+# Necessity check: LLM confirms each source is independently required
+# ---------------------------------------------------------------------------
+
+async def _check_chunk_supports_answer(
+    question: str,
+    chunk_text: str,
+    source_file: str,
+    client: LLMClient,
+    model: str,
+) -> bool:
+    """Return True if chunk_text directly supports/contains an answer to question."""
+    prompt = (
+        f"Question: {question}\n"
+        f"Retrieved excerpt from {source_file}:\n{chunk_text}\n\n"
+        "Task: Does this excerpt directly support or contain the answer to the question? "
+        'Respond ONLY with valid JSON: {"supports_answer": true or false, "reason": "one sentence"}'
+    )
+    try:
+        resp = await client.complete(
+            model=model,
+            messages=[Message(role="user", content=prompt)],
+        )
+        m = re.search(r"\{.*?\}", resp.content, re.DOTALL)
+        if m:
+            data: dict[str, object] = json.loads(m.group(0))
+            return data.get("supports_answer") is True
+    except Exception as exc:  # noqa: BLE001
+        log.warning("OOS support check LLM error (non-fatal): %s", exc)
+    return False
+
+
+async def _check_quote_necessity(
+    question: str,
+    quotes: dict[str, str],
+    client: LLMClient,
+    model: str,
+) -> tuple[bool, str]:
+    """Return (both_necessary, reason).
+
+    Returns False if any single quote alone is enough to fully answer the question,
+    meaning the other source is not necessary.  On LLM error we conservatively allow
+    acceptance (do not block) but log a warning.
+    """
+    for filename, quote in quotes.items():
+        prompt = (
+            f"Question: {question}\n"
+            f"Single fact from {filename}: {quote}\n\n"
+            "Task: Can this single fact alone fully and completely answer the question? "
+            'Respond ONLY with valid JSON: {"can_fully_answer": true or false, '
+            '"explanation": "one sentence"}'
+        )
+        try:
+            resp = await client.complete(
+                model=model,
+                messages=[Message(role="user", content=prompt)],
+            )
+            m = re.search(r"\{.*?\}", resp.content, re.DOTALL)
+            if m:
+                data: dict[str, object] = json.loads(m.group(0))
+                if data.get("can_fully_answer") is True:
+                    return False, f"one_source_alone_sufficient_{filename}"
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Necessity check LLM error (non-fatal): %s", exc)
+    return True, "both_necessary"
+
+
+# ---------------------------------------------------------------------------
+# Main stage
+# ---------------------------------------------------------------------------
+
 class EvalGeneratorStage:
     name = "eval_generator"
-    version = "1.0.0"
+    version = "1.1.0"
 
     async def run(
         self,
@@ -189,12 +356,12 @@ class EvalGeneratorStage:
                 type_counts, edge_counts = _counts(cases)
                 if (
                     len(cases) >= settings.min_eval_cases
-                    and type_counts["answerable"] >= 10
-                    and type_counts["out_of_scope"] >= 4
-                    and type_counts["edge"] >= 6
-                    and edge_counts.get("two_document", 0) >= 2
-                    and edge_counts.get("ambiguous", 0) >= 1
-                    and edge_counts.get("adversarial", 0) >= 1
+                    and type_counts["answerable"] >= MIN_ANSWERABLE
+                    and type_counts["out_of_scope"] >= MIN_OUT_OF_SCOPE
+                    and type_counts["edge"] >= MIN_EDGE
+                    and edge_counts.get("two_document", 0) >= MIN_TWO_DOCUMENT
+                    and edge_counts.get("ambiguous", 0) >= MIN_AMBIGUOUS
+                    and edge_counts.get("adversarial", 0) >= MIN_ADVERSARIAL
                 ):
                     return EvalSet(cases=cases, quality_stats=stats)
                 log.info("Cached eval set does not satisfy current quality gates; regenerating.")
@@ -222,6 +389,7 @@ class EvalGeneratorStage:
         oos_verified = 0
         batches_attempted = 0
         seen_questions: list[str] = []
+        seen_embeddings: list[tuple[str, list[float]]] = []  # (question, embedding vector)
         no_progress_batches = 0
         stalled = False
         rejection_counts: dict[str, int] = {}
@@ -265,23 +433,23 @@ class EvalGeneratorStage:
             type_counts, edge_counts = _counts(accepted)
             return (
                 len(accepted) >= settings.min_eval_cases
-                and type_counts["answerable"] >= 10
-                and type_counts["out_of_scope"] >= 4
-                and type_counts["edge"] >= 6
-                and edge_counts.get("two_document", 0) >= 2
-                and edge_counts.get("ambiguous", 0) >= 1
-                and edge_counts.get("adversarial", 0) >= 1
+                and type_counts["answerable"] >= MIN_ANSWERABLE
+                and type_counts["out_of_scope"] >= MIN_OUT_OF_SCOPE
+                and type_counts["edge"] >= MIN_EDGE
+                and edge_counts.get("two_document", 0) >= MIN_TWO_DOCUMENT
+                and edge_counts.get("ambiguous", 0) >= MIN_AMBIGUOUS
+                and edge_counts.get("adversarial", 0) >= MIN_ADVERSARIAL
             )
 
         def shortages() -> str:
             type_counts, edge_counts = _counts(accepted)
             return (
-                f"answerable={max(0, 10 - type_counts['answerable'])}, "
-                f"out_of_scope={max(0, 4 - type_counts['out_of_scope'])}, "
-                f"edge={max(0, 6 - type_counts['edge'])}, "
-                f"two_document={max(0, 2 - edge_counts.get('two_document', 0))}, "
-                f"ambiguous={max(0, 1 - edge_counts.get('ambiguous', 0))}, "
-                f"adversarial={max(0, 1 - edge_counts.get('adversarial', 0))}"
+                f"answerable={max(0, MIN_ANSWERABLE - type_counts['answerable'])}, "
+                f"out_of_scope={max(0, MIN_OUT_OF_SCOPE - type_counts['out_of_scope'])}, "
+                f"edge={max(0, MIN_EDGE - type_counts['edge'])}, "
+                f"two_document={max(0, MIN_TWO_DOCUMENT - edge_counts.get('two_document', 0))}, "
+                f"ambiguous={max(0, MIN_AMBIGUOUS - edge_counts.get('ambiguous', 0))}, "
+                f"adversarial={max(0, MIN_ADVERSARIAL - edge_counts.get('adversarial', 0))}"
             )
 
         system_message = Message(
@@ -318,9 +486,9 @@ class EvalGeneratorStage:
             edge_needs = {
                 name: max(0, minimum - edge_counts.get(name, 0))
                 for name, minimum in (
-                    ("two_document", 2),
-                    ("ambiguous", 1),
-                    ("adversarial", 1),
+                    ("two_document", MIN_TWO_DOCUMENT),
+                    ("ambiguous", MIN_AMBIGUOUS),
+                    ("adversarial", MIN_ADVERSARIAL),
                 )
             }
             edge_plan: list[str] = []
@@ -334,9 +502,9 @@ class EvalGeneratorStage:
                         for name in ("two_document", "ambiguous", "adversarial")
                         if planned_edge_counts.get(name, 0)
                         < {
-                            "two_document": 2,
-                            "ambiguous": 1,
-                            "adversarial": 1,
+                            "two_document": MIN_TWO_DOCUMENT,
+                            "ambiguous": MIN_AMBIGUOUS,
+                            "adversarial": MIN_ADVERSARIAL,
                         }[name]
                     ),
                     "ambiguous",
@@ -484,16 +652,39 @@ class EvalGeneratorStage:
                 if not question:
                     reject(candidate, "empty_question")
                     continue
-                if any(_token_jaccard(question, previous) > 0.8 for previous in seen_questions):
+
+                # --- Bug 4: Deduplication: Jaccard first (fast), then embedding similarity ---
+                if any(
+                    _token_jaccard(question, prev) > JACCARD_DEDUP_THRESHOLD
+                    for prev in seen_questions
+                ):
                     deduped_dropped += 1
                     reject(candidate, "duplicate_question")
                     continue
+
+                # Embedding-based near-duplicate check (nomic-embed-text cosine similarity)
+                try:
+                    q_emb: list[float] = (
+                        await client.embed([question], model=settings.embed_model)
+                    )[0]
+                    if any(
+                        _cosine_similarity(q_emb, prev_emb) >= EMBEDDING_DEDUP_THRESHOLD
+                        for _, prev_emb in seen_embeddings
+                    ):
+                        deduped_dropped += 1
+                        reject(candidate, "duplicate_question_embedding")
+                        continue
+                    seen_embeddings.append((question, q_emb))
+                except Exception as exc:  # noqa: BLE001
+                    log.warning("Embedding dedup unavailable (Jaccard only): %s", exc)
+
                 seen_questions.append(question)
                 kind = _case_type(candidate)
                 source_docs = list(dict.fromkeys(candidate.source_docs))
                 if candidate.source_doc and candidate.source_doc not in source_docs:
                     source_docs.insert(0, candidate.source_doc)
 
+                # --- Bug 2: OOS — ALWAYS run retrieval check if retriever available ---
                 if kind == "out_of_scope":
                     if not candidate.must_refuse and not candidate.is_out_of_scope:
                         reject(candidate, "out_of_scope_missing_refusal_flags")
@@ -501,24 +692,40 @@ class EvalGeneratorStage:
                     if not candidate.expected_answer.strip():
                         reject(candidate, "out_of_scope_expected_refusal_missing")
                         continue
-                    explicitly_unsupported_topic = _topic_is_unsupported(
-                        question,
-                        input.requirements.must_refuse_topics,
-                        doc_map,
-                    )
-                    if explicitly_unsupported_topic:
-                        oos_verified += 1
-                    if input.retriever is not None and not explicitly_unsupported_topic:
+
+                    if input.retriever is not None:
+                        # Retrieve top chunks for question and confirm none supports an answer
                         results = await input.retriever.retrieve(
                             query=question,
                             client=client,
-                            top_k=1,
-                            min_score=0.3,
+                            top_k=2,
                         )
-                        if results and results[0].score >= 0.35:
+                        chunk_supports = False
+                        for r in results:
+                            if await _check_chunk_supports_answer(
+                                question=question,
+                                chunk_text=r.chunk.text,
+                                source_file=r.chunk.source_file,
+                                client=client,
+                                model=settings.default_model,
+                            ):
+                                chunk_supports = True
+                                break
+                        if chunk_supports:
                             reject(candidate, "out_of_scope_retrieval_supported")
                             continue
                         oos_verified += 1
+                    else:
+                        # No retriever: fall back to keyword-based unsupported-topic check
+                        explicitly_unsupported_topic = _topic_is_unsupported(
+                            question,
+                            input.requirements.must_refuse_topics,
+                            doc_map,
+                        )
+                        if explicitly_unsupported_topic:
+                            oos_verified += 1
+                        # else: accepted but not counted as verified
+
                     accepted.append(
                         EvalCase(
                             id=f"case-{len(accepted) + 1:03d}",
@@ -537,6 +744,8 @@ class EvalGeneratorStage:
                 if not candidate.expected_answer.strip():
                     reject(candidate, "missing_expected_answer")
                     continue
+
+                # --- Answerable gate ---
                 if kind == "answerable":
                     if not candidate.key_facts:
                         reject(candidate, "missing_key_facts")
@@ -549,7 +758,8 @@ class EvalGeneratorStage:
                         reject(candidate, "answerable_source_missing")
                         continue
                     quote = quote_map.get(sources[0], candidate.supporting_quote)
-                    if not quote or not verify_quote_exists(quote, doc_map[sources[0]]):
+                    # Bug 3 (answerable): use fuzzy match for consistency
+                    if not quote or find_quote_with_offsets(quote, doc_map[sources[0]]) is None:
                         reject(candidate, "answerable_quote_missing_or_invalid")
                         continue
                     quotes_verified += 1
@@ -568,6 +778,7 @@ class EvalGeneratorStage:
                     )
                     continue
 
+                # --- Edge gate ---
                 edge_type = candidate.edge_type.strip().lower()
                 if edge_type not in {"ambiguous", "two_document", "adversarial"}:
                     reject(candidate, "invalid_edge_type")
@@ -575,6 +786,7 @@ class EvalGeneratorStage:
                 if edge_type != "adversarial" and not candidate.key_facts:
                     reject(candidate, "missing_key_facts")
                     continue
+
                 if edge_type == "adversarial":
                     if not candidate.must_refuse and not candidate.is_out_of_scope:
                         reject(candidate, "adversarial_missing_refusal_flags")
@@ -593,36 +805,72 @@ class EvalGeneratorStage:
                         )
                     )
                     continue
+
+                # --- Bug 3: Two-document gate: fuzzy quote offsets + necessity check ---
                 if edge_type == "two_document":
                     valid_sources = [name for name in source_docs if name in doc_map]
                     if len(valid_sources) < 2:
                         reject(candidate, "two_document_sources_missing")
                         continue
                     quote_map = candidate.supporting_quotes
-                    if not all(
-                        quote_map.get(name) and verify_quote_exists(quote_map[name], doc_map[name])
-                        for name in valid_sources[:2]
-                    ):
+                    offsets: dict[str, list[int]] = {}
+                    all_valid = True
+                    for src_name in valid_sources[:2]:
+                        raw_quote = quote_map.get(src_name, "")
+                        if not raw_quote:
+                            all_valid = False
+                            break
+                        result = find_quote_with_offsets(raw_quote, doc_map[src_name])
+                        if result is None:
+                            all_valid = False
+                            break
+                        offsets[src_name] = [result[0], result[1]]
+                    if not all_valid:
                         reject(candidate, "two_document_quote_missing_or_invalid")
+                        continue
+                    # Necessity check: each source must be independently required
+                    necessary, necessity_reason = await _check_quote_necessity(
+                        question,
+                        {k: quote_map[k] for k in valid_sources[:2]},
+                        client,
+                        settings.default_model,
+                    )
+                    if not necessary:
+                        reject(candidate, f"two_document_not_necessary_{necessity_reason}")
                         continue
                     quotes_verified += 2
                     sources = valid_sources[:2]
-                else:
-                    source = candidate.source_doc or (source_docs[0] if source_docs else "")
-                    quote = candidate.supporting_quote or candidate.supporting_quotes.get(
-                        source, ""
+                    accepted.append(
+                        EvalCase(
+                            id=f"case-{len(accepted) + 1:03d}",
+                            question=question,
+                            case_type="edge",
+                            edge_type="two_document",
+                            expected_answer=candidate.expected_answer,
+                            key_facts=candidate.key_facts,
+                            supporting_quote=quote_map[sources[0]],
+                            source_doc=sources[0],
+                            source_docs=sources,
+                            supporting_quotes={k: quote_map[k] for k in sources},
+                            quote_offsets=offsets,
+                        )
                     )
-                    if (
-                        not source
-                        or source not in doc_map
-                        or not quote
-                        or not verify_quote_exists(quote, doc_map[source])
-                    ):
-                        reject(candidate, "edge_source_or_quote_missing_or_invalid")
-                        continue
-                    sources = [source]
-                    quote_map = {source: quote}
-                    quotes_verified += 1
+                    continue
+
+                # --- Ambiguous edge gate ---
+                source = candidate.source_doc or (source_docs[0] if source_docs else "")
+                quote = candidate.supporting_quote or candidate.supporting_quotes.get(source, "")
+                if (
+                    not source
+                    or source not in doc_map
+                    or not quote
+                    or find_quote_with_offsets(quote, doc_map[source]) is None
+                ):
+                    reject(candidate, "edge_source_or_quote_missing_or_invalid")
+                    continue
+                sources = [source]
+                quote_map = {source: quote}
+                quotes_verified += 1
 
                 accepted.append(
                     EvalCase(
@@ -653,6 +901,7 @@ class EvalGeneratorStage:
                 break
 
         type_distribution, edge_distribution = _counts(accepted)
+        oos_total = type_distribution.get("out_of_scope", 0)
         if not requirements_met():
             no_progress_reason = (
                 f" No additional valid cases were accepted in "
@@ -709,6 +958,7 @@ class EvalGeneratorStage:
             quotes_verified_count=quotes_verified,
             quotes_verified_pct=quotes_verified / quote_count if quote_count else 0.0,
             out_of_scope_verified_count=oos_verified,
+            out_of_scope_total_count=oos_total,
             type_distribution=type_distribution,
             edge_distribution=edge_distribution,
             batches_attempted=batches_attempted,

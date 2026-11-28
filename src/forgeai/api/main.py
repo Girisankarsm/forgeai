@@ -83,6 +83,18 @@ async def _emit_event(
     )
 
 
+@app.get("/")
+async def root() -> dict[str, Any]:
+    """Root endpoint providing service status and API docs link."""
+    return {
+        "status": "online",
+        "service": "ForgeAI API",
+        "docs": "/docs",
+        "health": "/api/health",
+        "web_ui": "http://localhost:5173",
+    }
+
+
 @app.get("/api/health")
 async def health_check() -> dict[str, str]:
     return {"status": "ok", "version": "1.0.0"}

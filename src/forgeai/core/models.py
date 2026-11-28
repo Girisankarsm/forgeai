@@ -122,6 +122,7 @@ class EvalCase(BaseModel):
     source_doc: str = ""
     source_docs: list[str] = Field(default_factory=list)
     supporting_quotes: dict[str, str] = Field(default_factory=dict)
+    quote_offsets: dict[str, list[int]] = Field(default_factory=dict)
     is_out_of_scope: bool = False
     is_adversarial: bool = False
     must_refuse: bool = False
