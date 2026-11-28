@@ -142,6 +142,22 @@ class TestPatcher:
         patches = generate_patches(agent, [("c1", FailureCategory.WRONG_REFUSAL)])
         assert any(p.op == "tighten_refusal_policy" for p in patches)
 
+    def test_patches_target_only_failures_in_their_category(self):
+        patches = generate_patches(
+            _agent(),
+            [
+                ("retrieval-case", FailureCategory.RETRIEVAL_MISS),
+                ("refusal-case", FailureCategory.WRONG_REFUSAL),
+            ],
+        )
+
+        retrieval_patch = next(patch for patch in patches if patch.op == "set_top_k")
+        refusal_patch = next(
+            patch for patch in patches if patch.op == "tighten_refusal_policy"
+        )
+        assert retrieval_patch.targets_failure_ids == ["retrieval-case"]
+        assert refusal_patch.targets_failure_ids == ["refusal-case"]
+
     def test_no_failures_no_patches(self):
         agent = _agent()
         patches = generate_patches(agent, [])
@@ -264,6 +280,7 @@ async def test_optimizer_logs_score_delta_and_keeps_improving_targeted_patch(tmp
 async def test_optimizer_rolls_back_candidate_when_score_regresses(tmp_path):
     import json
 
+    original_agent = _agent()
     case = JudgeCaseInput(
         case_id="c1",
         question="What is leave entitlement?",
@@ -278,7 +295,7 @@ async def test_optimizer_rolls_back_candidate_when_score_regresses(tmp_path):
         return [worsened], {"c1": []}
 
     best, changelog = await run_optimizer(
-        agent=_agent(),
+        agent=original_agent,
         cases=[case],
         citations_per_case=citations,
         llm=FakeLLMClient(),
@@ -292,6 +309,9 @@ async def test_optimizer_rolls_back_candidate_when_score_regresses(tmp_path):
     assert changelog[0].score_after < changelog[0].score_before
     assert "restored" in changelog[0].rollback_reason.lower()
     assert best.iteration == 0
-    assert json.loads((tmp_path / "agent_final.json").read_text())["iteration"] == 0
+    assert best.model_dump() == original_agent.model_dump()
+    final_definition = json.loads((tmp_path / "agent_final.json").read_text())
+    assert final_definition["iteration"] == 0
+    assert final_definition == json.loads(original_agent.model_dump_json())
     report = json.loads((tmp_path / "judge_report.json").read_text())
     assert report["cases"][0]["case_id"] == "c1"
