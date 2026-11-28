@@ -152,9 +152,7 @@ class TestPatcher:
         )
 
         retrieval_patch = next(patch for patch in patches if patch.op == "set_top_k")
-        refusal_patch = next(
-            patch for patch in patches if patch.op == "tighten_refusal_policy"
-        )
+        refusal_patch = next(patch for patch in patches if patch.op == "tighten_refusal_policy")
         assert retrieval_patch.targets_failure_ids == ["retrieval-case"]
         assert refusal_patch.targets_failure_ids == ["refusal-case"]
 

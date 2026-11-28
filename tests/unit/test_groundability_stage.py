@@ -148,9 +148,7 @@ async def test_cached_groundability_reapplies_unsupported_requirements_idempoten
         settings=Settings(),
     )
     second = await stage.run(
-        GroundabilityInput(
-            requirements=first.updated_requirements, retriever=HybridRetriever([])
-        ),
+        GroundabilityInput(requirements=first.updated_requirements, retriever=HybridRetriever([])),
         run_dir=tmp_path,
         client=FakeLLMClient(),
         settings=Settings(),
