@@ -126,6 +126,8 @@ class EvalCase(BaseModel):
     is_out_of_scope: bool = False
     is_adversarial: bool = False
     must_refuse: bool = False
+    requires_tool: bool = False
+    required_tool: str = ""
 
 
 class FailureCategory(StrEnum):
