@@ -233,3 +233,6 @@ class RunState(BaseModel):
     interrupted: bool = False
     paused_at_checkpoint: bool = False
     approved: bool = False
+    status: str = "pending"
+    failed_stage: str | None = None
+    failed_reason: str | None = None

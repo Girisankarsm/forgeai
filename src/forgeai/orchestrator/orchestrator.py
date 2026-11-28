@@ -140,6 +140,23 @@ class Orchestrator:
         )
 
     def _save_state(self, state: RunState) -> None:
+        if state.blocked or any(s.status == StageStatus.FAILED for s in state.stages):
+            state.status = "failed"
+            for s in state.stages:
+                if s.status == StageStatus.FAILED:
+                    state.failed_stage = s.name
+                    state.failed_reason = s.error or "Stage failed"
+                    break
+        elif state.stages and all(s.status in (StageStatus.DONE, StageStatus.SKIPPED) for s in state.stages):
+            state.status = "completed_with_warnings" if state.warn else "completed"
+        elif state.paused_at_checkpoint:
+            state.status = "paused"
+        elif state.interrupted:
+            state.status = "interrupted"
+        elif any(s.status == StageStatus.RUNNING for s in state.stages):
+            state.status = "running"
+        else:
+            state.status = "pending"
         self._state_path.write_text(state.model_dump_json(indent=2))
 
     def _stage_state(self, state: RunState, name: str) -> StageState:

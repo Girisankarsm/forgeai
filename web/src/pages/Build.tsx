@@ -99,7 +99,7 @@ export default function Build() {
   const navigate = useNavigate();
   const currentRunId = runId ?? "";
 
-  const { stages, logs, meter, alert, checkpoint, completed, failed, connected } = useSSE(runId || null);
+  const { stages, logs, meter, alert, checkpoint, completed, failed, connected, runStatus, failedStage, failedReason } = useSSE(runId || null);
 
   const [selectedStage, setSelectedStage] = useState<string | null>(null);
   const [showCancelConfirm, setShowCancelConfirm] = useState(false);
@@ -109,6 +109,7 @@ export default function Build() {
   const [checkpointReqs, setCheckpointReqs] = useState<RequirementsSummary | null>(null);
   const [traceTotals, setTraceTotals] = useState<TraceTelemetry | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [retrying, setRetrying] = useState(false);
 
   // Sync checkpoint data from SSE or API
   useEffect(() => {
@@ -223,23 +224,62 @@ export default function Build() {
           <div className="flex items-center gap-3">
             <Tag label={`Run: ${currentRunId}`} variant="default" />
             <span className="font-mono text-11 uppercase tracking-widest text-ink-soft">
-              Status: {failed ? "Failed" : completed ? "Finished" : connected ? "Live SSE Connected" : "Connecting..."}
+              {failed
+                ? `STATUS: FAILED${failedStage ? ` (${failedStage.toUpperCase()})` : ""}`
+                : completed
+                ? runStatus === "completed_with_warnings"
+                  ? "STATUS: COMPLETED WITH WARNINGS"
+                  : "STATUS: COMPLETED"
+                : connected
+                ? "STATUS: LIVE"
+                : "STATUS: CONNECTING..."}
             </span>
           </div>
           <h1 className="font-display font-black text-64 text-ink leading-tight tracking-tight">
-            {failed ? "Build Blocked" : completed ? "Complete" : `Stage 0${activeStageIdx}: ${activeStage.label}`}
+            {failed ? "Build Failed" : completed ? "Complete" : `Stage 0${activeStageIdx}: ${activeStage.label}`}
           </h1>
+          {failed && (
+            <div className="mt-2 p-3 border-2 border-red-600 bg-red-50 text-red-900 font-mono text-12 max-w-2xl">
+              <span className="font-bold uppercase tracking-wider block mb-1">
+                Failure in stage: {failedStage || "unknown"}
+              </span>
+              <p className="whitespace-pre-wrap">{failedReason || "A pipeline stage failed to pass gates."}</p>
+            </div>
+          )}
         </div>
 
         <div className="flex items-center gap-4">
           {failed ? (
-            <Button
-              variant="secondary"
-              onClick={() => navigate("/brief")}
-              className="py-3 px-6"
-            >
-              Start New Run
-            </Button>
+            <div className="flex items-center gap-3">
+              <Button
+                variant="primary"
+                disabled={retrying}
+                onClick={() => {
+                  if (!runId || retrying) return;
+                  setRetrying(true);
+                  const url = `${API_BASE}/runs/${runId}/retry${failedStage ? `?from_stage=${encodeURIComponent(failedStage)}` : ""}`;
+                  fetch(url, { method: "POST" })
+                    .then((r) => {
+                      if (!r.ok) throw new Error("Retry request failed");
+                      window.location.reload();
+                    })
+                    .catch((err: unknown) => {
+                      setActionError(err instanceof Error ? err.message : "Retry failed");
+                      setRetrying(false);
+                    });
+                }}
+                className="py-3 px-6"
+              >
+                {retrying ? "Retrying..." : `Retry from ${failedStage || "failed stage"}`}
+              </Button>
+              <Button
+                variant="secondary"
+                onClick={() => navigate("/brief")}
+                className="py-3 px-6"
+              >
+                Start New Run
+              </Button>
+            </div>
           ) : completed ? (
             <Button
               variant="primary"

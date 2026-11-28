@@ -39,6 +39,13 @@ export default function Diffs() {
   const [loading, setLoading] = useState(true);
   const [diffs, setDiffs] = useState<OptimizerDiffEntry[]>([]);
   const [activeDiffId, setActiveDiffId] = useState<string>("");
+  const [runInfo, setRunInfo] = useState<{
+    status?: string;
+    failed_stage?: string;
+    failed_reason?: string;
+  } | null>(null);
+  const [retrying, setRetrying] = useState(false);
+  const [retryError, setRetryError] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -48,6 +55,17 @@ export default function Diffs() {
     }
 
     setLoading(true);
+    fetchJson(`${API_BASE}/runs/${runId}`)
+      .then((data) => {
+        if (!active || !isJsonObject(data)) return;
+        setRunInfo({
+          status: jsonString(data.status),
+          failed_stage: jsonString(data.failed_stage),
+          failed_reason: jsonString(data.failed_reason),
+        });
+      })
+      .catch(() => {});
+
     fetchJson(`${API_BASE}/runs/${runId}/changelog`)
       .then((data) => {
         if (!active) return;
@@ -120,6 +138,50 @@ export default function Diffs() {
   }
 
   if (diffs.length === 0) {
+    if (runInfo?.status === "failed") {
+      const failedStage = runInfo.failed_stage;
+      return (
+        <div className="flex flex-col items-center justify-center py-20 gap-4 text-center max-w-xl mx-auto">
+          <SourceBadge source="empty" runId={runId} />
+          <h2 className="font-display font-black text-24 uppercase text-red-600">
+            Build Failed — Stage: {failedStage || "Unknown"}
+          </h2>
+          <div className="p-4 border-2 border-red-600 bg-red-50 text-red-900 font-mono text-12 text-left w-full whitespace-pre-wrap">
+            {runInfo.failed_reason || "The run failed before optimizer iterations could run."}
+          </div>
+          {retryError && (
+            <p className="font-mono text-12 text-red-600">{retryError}</p>
+          )}
+          <div className="flex gap-3">
+            <Button
+              variant="primary"
+              disabled={retrying}
+              onClick={() => {
+                if (!runId || retrying) return;
+                setRetrying(true);
+                setRetryError(null);
+                const url = `${API_BASE}/runs/${runId}/retry${failedStage ? `?from_stage=${encodeURIComponent(failedStage)}` : ""}`;
+                fetch(url, { method: "POST" })
+                  .then((r) => {
+                    if (!r.ok) throw new Error("Retry request failed");
+                    window.location.href = `/build/${runId}`;
+                  })
+                  .catch((err: unknown) => {
+                    setRetryError(err instanceof Error ? err.message : "Retry failed");
+                    setRetrying(false);
+                  });
+              }}
+            >
+              {retrying ? "Retrying..." : `Retry from ${failedStage || "failed stage"}`}
+            </Button>
+            <Link to={`/build/${runId}`}>
+              <Button variant="secondary">View Build Stream</Button>
+            </Link>
+          </div>
+        </div>
+      );
+    }
+
     return (
       <div className="flex flex-col items-center justify-center py-20 gap-4 text-center">
         <SourceBadge source="empty" runId={runId} />

@@ -354,11 +354,37 @@ async def stream_events(
                 bool(stage_states) and all(stage.get("status") == "done" for stage in stage_states)
             )
             if is_terminal and (run_id not in _ACTIVE_TASKS or _ACTIVE_TASKS[run_id].done()):
+                # Compute canonical terminal status (mirrors get_run logic)
+                raw_stages_sse: list[dict[str, Any]] = state.get("stages", [])
+                has_failed_sse = state.get("blocked") or any(
+                    s.get("status") == "failed" for s in raw_stages_sse
+                )
+                has_warnings_sse = bool(state.get("warn"))
+                if has_failed_sse:
+                    terminal_status = "failed"
+                elif has_warnings_sse:
+                    terminal_status = "completed_with_warnings"
+                else:
+                    terminal_status = "completed"
+
+                # Also surface failed_stage + failed_reason
+                failed_stage_sse: str | None = None
+                failed_reason_sse: str | None = None
+                for s in raw_stages_sse:
+                    if s.get("status") == "failed":
+                        failed_stage_sse = s.get("name")
+                        failed_reason_sse = s.get("error") or "Stage failed"
+                        break
+
                 yield {
                     "id": str(time.time()),
                     "event": "run_finished",
                     "data": json.dumps(
-                        {"status": "blocked" if state.get("blocked") else "completed"}
+                        {
+                            "status": terminal_status,
+                            "failed_stage": failed_stage_sse,
+                            "failed_reason": failed_reason_sse,
+                        }
                     ),
                 }
                 return
@@ -405,24 +431,57 @@ async def get_run(run_id: str) -> dict[str, Any]:
     docs_dir = run_dir / "docs"
     files = [f.name for f in docs_dir.iterdir() if f.is_file()] if docs_dir.exists() else []
 
+    raw_stages: list[dict[str, Any]] = state.get("stages", [])
+
+    # Canonical status derived from run_state.json — single source of truth
     status = "pending"
-    stages = state.get("stages", [])
-    if state.get("blocked"):
-        status = "blocked"
-    elif stages and all(s.get("status") == "done" for s in stages):
-        status = "completed"
-    elif any(s.get("status") == "failed" for s in stages):
+    failed_stage: str | None = None
+    failed_reason: str | None = None
+    has_warnings = bool(state.get("warn"))
+
+    if state.get("blocked") or any(s.get("status") == "failed" for s in raw_stages):
         status = "failed"
+        # Find the first failed stage and its error message
+        for s in raw_stages:
+            if s.get("status") == "failed":
+                failed_stage = s.get("name")
+                failed_reason = s.get("error") or "Stage failed"
+                break
+    elif raw_stages and all(s.get("status") in ("done", "skipped") for s in raw_stages):
+        status = "completed_with_warnings" if has_warnings else "completed"
     elif state.get("paused_at_checkpoint"):
         status = "paused"
     elif state.get("interrupted"):
         status = "interrupted"
     elif (
-        any(s.get("status") == "running" for s in stages)
+        any(s.get("status") == "running" for s in raw_stages)
         or run_id in _ACTIVE_TASKS
         and not _ACTIVE_TASKS[run_id].done()
     ):
         status = "running"
+
+    # Enrich the stages list with explicit statuses for the UI
+    stages_out = [
+        {
+            "name": s.get("name"),
+            "status": s.get("status", "pending"),
+            "error": s.get("error"),
+        }
+        for s in raw_stages
+    ]
+
+    # Agent name from agent_v0.json or agent_final.json
+    agent_name: str | None = None
+    for agent_file in ("agent_v0.json", "agent_final.json"):
+        agent_path = run_dir / agent_file
+        if agent_path.exists():
+            try:
+                agent_data = json.loads(agent_path.read_text(encoding="utf-8"))
+                agent_name = agent_data.get("name") or agent_data.get("agent_name")
+                if agent_name:
+                    break
+            except (json.JSONDecodeError, OSError):
+                pass
 
     has_agent = (run_dir / "agent_final.json").exists()
     approval_path = run_dir / "approval.json"
@@ -443,8 +502,12 @@ async def get_run(run_id: str) -> dict[str, Any]:
     return {
         "run_id": run_id,
         "state": state,
+        "stages": stages_out,
         "files": files,
         "status": status,
+        "failed_stage": failed_stage,
+        "failed_reason": failed_reason,
+        "agent_name": agent_name,
         "hasAgent": has_agent,
         "approved": approved,
         "budget_tokens": config.get("budget_tokens", 200000),
@@ -499,6 +562,95 @@ async def cancel_run(run_id: str) -> dict[str, str]:
         _ACTIVE_TASKS[run_id].cancel()
     await _emit_event(run_id, "run_cancelled", {"run_id": run_id})
     return {"status": "cancelled", "run_id": run_id}
+
+
+@app.post("/api/runs/{run_id}/retry")
+async def retry_run_from_stage(run_id: str, from_stage: str | None = None) -> dict[str, str]:
+    """Retry a failed run from the given stage (or the first failed stage)."""
+    settings = get_settings()
+    run_dir = _run_path(run_id)
+    if not run_dir.exists():
+        raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
+    if run_id in _ACTIVE_TASKS and not _ACTIVE_TASKS[run_id].done():
+        raise HTTPException(status_code=409, detail="Run is already active.")
+
+    state_path = run_dir / "run_state.json"
+    if not state_path.exists():
+        raise HTTPException(status_code=409, detail="Run has no state to retry.")
+    state: dict[str, Any] = json.loads(state_path.read_text(encoding="utf-8"))
+
+    # Determine which stage to retry from
+    stages: list[dict[str, Any]] = state.get("stages", [])
+    retry_from = from_stage
+    if not retry_from:
+        for s in stages:
+            if s.get("status") == "failed":
+                retry_from = s.get("name")
+                break
+    if not retry_from:
+        raise HTTPException(status_code=409, detail="No failed stage found to retry from.")
+
+    # Reset state: clear blocked flag, reset the failed stage + all subsequent stages
+    state["blocked"] = False
+    state["warn"] = False
+    found = False
+    for s in stages:
+        if s.get("name") == retry_from:
+            found = True
+        if found:
+            s["status"] = "pending"
+            s["error"] = None
+
+    if not found:
+        raise HTTPException(status_code=404, detail=f"Stage '{retry_from}' not found in run.")
+
+    state_path.write_text(json.dumps(state, indent=2), encoding="utf-8")
+    (run_dir / "cancelled.flag").unlink(missing_ok=True)
+
+    # Resume the pipeline
+    config_path = run_dir / "run_config.json"
+    config: dict[str, Any] = {}
+    if config_path.exists():
+        config_data = json.loads(config_path.read_text(encoding="utf-8"))
+        if isinstance(config_data, dict):
+            config = config_data
+    max_rounds = config.get("max_rounds", settings.max_optimizer_iterations)
+    if not isinstance(max_rounds, int) or isinstance(max_rounds, bool) or not 1 <= max_rounds <= 3:
+        max_rounds = settings.max_optimizer_iterations
+    retry_settings = settings.model_copy(
+        update={
+            "default_model": config.get("builder_model", settings.default_model),
+            "judge_model": config.get("judge_model", settings.judge_model),
+            "max_optimizer_iterations": max_rounds,
+        }
+    )
+    llm = OllamaClient(base_url=settings.ollama_base_url, timeout=settings.request_timeout)
+    verify_llm_production_guard(llm)
+
+    orchestrator = Orchestrator(
+        run_dir=run_dir,
+        llm=llm,
+        settings=retry_settings,
+        resume=True,
+        review_requirements=config.get("review_requirements", False),
+    )
+
+    async def _execute_retry() -> None:
+        try:
+            async for event in orchestrator.run():
+                await _emit_event(
+                    run_id,
+                    event.event,
+                    event.data,
+                    event_id=str(event.timestamp),
+                )
+        except Exception as exc:
+            log.exception("Retry pipeline execution failed for %s", run_id)
+            await _emit_event(run_id, "stage_failed", {"error": str(exc)})
+
+    task = asyncio.create_task(_execute_retry())
+    _ACTIVE_TASKS[run_id] = task
+    return {"status": "retrying", "run_id": run_id, "from_stage": retry_from}
 
 
 @app.post("/api/runs/{run_id}/resume")

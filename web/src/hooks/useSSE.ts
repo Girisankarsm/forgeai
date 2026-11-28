@@ -70,6 +70,11 @@ export function useSSE(runId: string | null) {
   const [completed, setCompleted] = useState(false);
   const [failed, setFailed] = useState(false);
   const [connected, setConnected] = useState(false);
+  // Expose canonical status string and failure details from the API
+  const [runStatus, setRunStatus] = useState<string>("pending");
+  const [failedStage, setFailedStage] = useState<string | null>(null);
+  const [failedReason, setFailedReason] = useState<string | null>(null);
+  const [agentName, setAgentName] = useState<string | null>(null);
   const eventSourceRef = useRef<EventSource | null>(null);
 
   useEffect(() => {
@@ -81,6 +86,15 @@ export function useSSE(runId: string | null) {
       .then((data: unknown) => {
         if (!data || typeof data !== "object") return;
         const d = data as Record<string, unknown>;
+
+        // Canonical status — single source of truth
+        const status = typeof d.status === "string" ? d.status : "pending";
+        setRunStatus(status);
+
+        if (typeof d.agent_name === "string" && d.agent_name) {
+          setAgentName(d.agent_name);
+        }
+
         if (Array.isArray(d.stages)) {
           setStages((prev) =>
             prev.map((s) => {
@@ -94,8 +108,16 @@ export function useSSE(runId: string | null) {
             }),
           );
         }
-        if (d.blocked === true) {
+
+        // Derive completed/failed from canonical status
+        if (status === "failed" || status === "blocked" || status === "cancelled") {
           setFailed(true);
+          setCompleted(false);
+          if (typeof d.failed_stage === "string") setFailedStage(d.failed_stage);
+          if (typeof d.failed_reason === "string") setFailedReason(d.failed_reason);
+        } else if (status === "completed" || status === "completed_with_warnings") {
+          setCompleted(true);
+          setFailed(false);
         }
       })
       .catch(() => {});
@@ -267,11 +289,26 @@ export function useSSE(runId: string | null) {
     // Completion events
     const handleFinished = (e: MessageEvent) => {
       const data = parseData(e);
-      if (data.blocked === true || data.status === "blocked") {
+      const status = typeof data.status === "string" ? data.status : "";
+      if (
+        status === "failed" ||
+        status === "blocked" ||
+        status === "cancelled" ||
+        data.blocked === true
+      ) {
         setFailed(true);
         setCompleted(false);
+        setRunStatus(status || "failed");
+        if (typeof data.failed_stage === "string") setFailedStage(data.failed_stage);
+        if (typeof data.failed_reason === "string") setFailedReason(data.failed_reason);
+      } else if (status === "completed_with_warnings") {
+        setCompleted(true);
+        setFailed(false);
+        setRunStatus("completed_with_warnings");
       } else {
         setCompleted(true);
+        setFailed(false);
+        setRunStatus("completed");
       }
       es.close();
     };
@@ -284,5 +321,5 @@ export function useSSE(runId: string | null) {
     };
   }, [runId]);
 
-  return { stages, logs, meter, alert, checkpoint, completed, failed, connected };
+  return { stages, logs, meter, alert, checkpoint, completed, failed, connected, runStatus, failedStage, failedReason, agentName };
 }

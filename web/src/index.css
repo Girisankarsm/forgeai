@@ -66,6 +66,17 @@ body {
   animation: blink-cursor 1s step-end infinite;
 }
 
+.diagonal-cross {
+  background: repeating-linear-gradient(
+    45deg,
+    #111111,
+    #111111 6px,
+    #c23b00 6px,
+    #c23b00 12px
+  ) !important;
+  color: #ffffff !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .cursor-blink::after {
     animation: none;

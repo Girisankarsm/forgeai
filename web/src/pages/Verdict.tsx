@@ -149,6 +149,14 @@ export default function Verdict() {
   const { runId } = useParams<{ runId: string }>();
   const [loading, setLoading] = useState<boolean>(true);
   const [scorecard, setScorecard] = useState<ScorecardData | null>(null);
+  const [runInfo, setRunInfo] = useState<{
+    status?: string;
+    failed_stage?: string;
+    failed_reason?: string;
+    warn?: boolean;
+  } | null>(null);
+  const [retrying, setRetrying] = useState(false);
+  const [retryError, setRetryError] = useState<string | null>(null);
   const [failures, setFailures] = useState<FailureCase[]>([]);
   const [filterCategory, setFilterCategory] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState("");
@@ -161,6 +169,20 @@ export default function Verdict() {
     }
 
     setLoading(true);
+    // Fetch run status to know if the run failed or completed_with_warnings
+    fetchJson(`${API_BASE}/runs/${runId}`)
+      .then((data) => {
+        if (isJsonObject(data)) {
+          setRunInfo({
+            status: jsonString(data.status),
+            failed_stage: jsonString(data.failed_stage),
+            failed_reason: jsonString(data.failed_reason),
+            warn: jsonBoolean(isJsonObject(data.state) ? data.state.warn : undefined),
+          });
+        }
+      })
+      .catch(() => {});
+
     fetchJson(`${API_BASE}/runs/${runId}/scorecard`)
       .then((data) => {
         const parsed = parseScorecard(data);
@@ -205,6 +227,50 @@ export default function Verdict() {
   }
 
   if (!scorecard) {
+    if (runInfo?.status === "failed") {
+      const failedStage = runInfo.failed_stage;
+      return (
+        <div className="flex flex-col items-center justify-center py-20 gap-4 text-center max-w-xl mx-auto">
+          <SourceBadge source="empty" runId={runId} />
+          <h2 className="font-display font-black text-24 uppercase text-red-600">
+            Build Failed — Stage: {failedStage || "Unknown"}
+          </h2>
+          <div className="p-4 border-2 border-red-600 bg-red-50 text-red-900 font-mono text-12 text-left w-full whitespace-pre-wrap">
+            {runInfo.failed_reason || "A pipeline stage encountered an error."}
+          </div>
+          {retryError && (
+            <p className="font-mono text-12 text-red-600">{retryError}</p>
+          )}
+          <div className="flex gap-3">
+            <Button
+              variant="primary"
+              disabled={retrying}
+              onClick={() => {
+                if (!runId || retrying) return;
+                setRetrying(true);
+                setRetryError(null);
+                const url = `${API_BASE}/runs/${runId}/retry${failedStage ? `?from_stage=${encodeURIComponent(failedStage)}` : ""}`;
+                fetch(url, { method: "POST" })
+                  .then((r) => {
+                    if (!r.ok) throw new Error("Retry request failed");
+                    window.location.href = `/build/${runId}`;
+                  })
+                  .catch((err: unknown) => {
+                    setRetryError(err instanceof Error ? err.message : "Retry failed");
+                    setRetrying(false);
+                  });
+              }}
+            >
+              {retrying ? "Retrying..." : `Retry from ${failedStage || "failed stage"}`}
+            </Button>
+            <Link to={`/build/${runId}`}>
+              <Button variant="secondary">View Build Stream</Button>
+            </Link>
+          </div>
+        </div>
+      );
+    }
+
     return (
       <div className="flex flex-col items-center justify-center py-20 gap-4 text-center">
         <SourceBadge source="empty" runId={runId} />

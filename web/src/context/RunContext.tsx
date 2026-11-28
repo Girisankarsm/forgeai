@@ -149,7 +149,10 @@ export function RunProvider({ children }: { children: React.ReactNode }) {
       .then((data) => {
         if (!isJsonObject(data) || cancelled) return;
         const state = isJsonObject(data.state) ? data.state : {};
-        const agentName = jsonString(state.agent_name, jsonString(state.name, "Agent"));
+        const agentName = jsonString(
+          data.agent_name,
+          jsonString(state.agent_name, jsonString(state.name, "Agent")),
+        );
         const status = jsonString(data.status, "pending");
         updateRunMeta(activeRunId, { agentName, status });
       })
