@@ -32,7 +32,7 @@ export default defineConfig({
       cwd: "..",
     },
     {
-      command: "npm run dev -- --host 127.0.0.1",
+      command: "npm run dev",
       url: baseURL,
       reuseExistingServer: true,
       env: {
