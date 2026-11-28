@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 
 import pytest
+from pydantic import BaseModel
 
 from forgeai.core.models import FailureCategory
 from forgeai.judge.calibration import calibrate
@@ -18,6 +20,7 @@ from forgeai.judge.deterministic import (
 )
 from forgeai.judge.judge_stage import _wilson_interval, run_judge
 from forgeai.judge.types import JudgeCaseInput, JudgeCaseOutput, JudgeCitation
+from forgeai.llm.base import LLMResponse, Message
 from forgeai.llm.fake import FakeLLMClient
 from forgeai.optimizer.classifier import classify_failure
 
@@ -69,6 +72,64 @@ async def test_judge_trace_records_optimizer_iteration(tmp_path):
     assert len(rubric_rows) == 2
     assert [row["iteration"] for row in rubric_rows] == [2, 2]
     assert all(row["prompt_tokens"] > 0 for row in rubric_rows)
+
+
+@pytest.mark.asyncio
+async def test_judge_bounds_concurrent_rubric_calls(tmp_path):
+    class ConcurrentFake(FakeLLMClient):
+        def __init__(self):
+            super().__init__()
+            self.active_calls = 0
+            self.max_active_calls = 0
+
+        async def complete(
+            self,
+            messages: list[Message],
+            *,
+            model: str,
+            temperature: float = 0.0,
+            max_tokens: int = 2048,
+            timeout: float = 60.0,
+            response_format: type[BaseModel] | None = None,
+        ) -> LLMResponse:
+            self.active_calls += 1
+            self.max_active_calls = max(self.max_active_calls, self.active_calls)
+            try:
+                await asyncio.sleep(0.005)
+                return await super().complete(
+                    messages,
+                    model=model,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    timeout=timeout,
+                    response_format=response_format,
+                )
+            finally:
+                self.active_calls -= 1
+
+    fake = ConcurrentFake()
+    rubric_output = {
+        "faithfulness": 9,
+        "completeness": 9,
+        "conciseness": 9,
+        "tone": 9,
+        "reasoning": "The answer matches the reference.",
+    }
+    cases = [_case(case_id=f"case-{index}") for index in range(4)]
+    for _ in range(len(cases) * 2):
+        fake.enqueue_json(rubric_output)
+
+    outputs, _ = await run_judge(
+        cases=cases,
+        citations_per_case={case.case_id: [] for case in cases},
+        llm=fake,
+        output_dir=tmp_path,
+        judge_model="judge",
+        max_concurrency=2,
+    )
+
+    assert [output.case_id for output in outputs] == [case.case_id for case in cases]
+    assert fake.max_active_calls == 2
 
 
 # ---------------------------------------------------------------------------

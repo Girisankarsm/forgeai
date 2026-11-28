@@ -1,5 +1,6 @@
 """Focused tests for deterministic evaluation planning and evidence gates."""
 
+import asyncio
 import json
 from collections import Counter
 from pathlib import Path
@@ -27,6 +28,7 @@ from forgeai.stages.eval_generator import (
     OOS_MAX_DENSE_COSINE,
     EvalGeneratorInput,
     EvalGeneratorStage,
+    EvalGenLLMOutput,
     EvalSlot,
     _check_chunk_supports_answer,
     _check_quote_necessity,
@@ -195,6 +197,7 @@ def _enqueue_slot_outputs(
     invalid_retries: int = 0,
     retry_anchor: str | None = None,
 ) -> None:
+    retry_outputs: list[dict[str, Any]] = []
     for slot in slots:
         if slot.is_adversarial:
             continue
@@ -214,11 +217,13 @@ def _enqueue_slot_outputs(
                         "key_facts": [retry_anchor],
                         "supporting_quote": retry_anchor,
                     }
-                    client.enqueue_json({"cases": [replacement]})
+                    retry_outputs.append(replacement)
                 else:
-                    client.enqueue_json({"cases": [invalid]})
+                    retry_outputs.append(invalid)
         else:
             client.enqueue_json({"cases": [candidate]})
+    for candidate in retry_outputs:
+        client.enqueue_json({"cases": [candidate]})
 
 
 class EvidenceCheckClient(FakeLLMClient):
@@ -276,6 +281,50 @@ class EvidenceCheckClient(FakeLLMClient):
             prompt_tokens=10,
             completion_tokens=len(content.split()),
             latency_ms=1.0,
+        )
+
+
+class ConcurrencyCheckClient(EvidenceCheckClient):
+    def __init__(self) -> None:
+        super().__init__()
+        self.active_slot_calls = 0
+        self.max_active_slot_calls = 0
+
+    async def complete(
+        self,
+        messages: list[Message],
+        *,
+        model: str,
+        temperature: float = 0.0,
+        max_tokens: int = 2048,
+        timeout: float = 60.0,
+        response_format: type[BaseModel] | None = None,
+    ) -> LLMResponse:
+        if response_format is EvalGenLLMOutput:
+            self.active_slot_calls += 1
+            self.max_active_slot_calls = max(
+                self.max_active_slot_calls,
+                self.active_slot_calls,
+            )
+            try:
+                await asyncio.sleep(0.005)
+                return await super().complete(
+                    messages,
+                    model=model,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    timeout=timeout,
+                    response_format=response_format,
+                )
+            finally:
+                self.active_slot_calls -= 1
+        return await super().complete(
+            messages,
+            model=model,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            timeout=timeout,
+            response_format=response_format,
         )
 
 
@@ -430,6 +479,23 @@ async def test_real_slot_pipeline_generates_30_anchored_cases_with_type_breakdow
         "rejection_counts": {},
         "rejected_candidates": [],
     }
+
+
+@pytest.mark.asyncio
+async def test_eval_generation_bounds_parallel_slot_calls(tmp_path: Path) -> None:
+    slots = _plan_slots(_documents(), _requirements(), target_count=30)
+    client = ConcurrencyCheckClient()
+    _enqueue_slot_outputs(client, slots)
+
+    result = await EvalGeneratorStage().run(
+        EvalGeneratorInput(requirements=_requirements(), documents=_documents()),
+        run_dir=tmp_path,
+        client=client,
+        settings=Settings(model_call_concurrency=3),
+    )
+
+    assert len(result.cases) == 30
+    assert client.max_active_slot_calls == 3
 
 
 @pytest.mark.asyncio

@@ -141,6 +141,21 @@ async def test_structured_call_passes_requested_temperature():
 
 
 @pytest.mark.asyncio
+async def test_structured_call_passes_requested_token_limit():
+    fake = FakeLLMClient()
+    fake.enqueue(VALID_JSON)
+    await structured_call(
+        fake,
+        MESSAGES,
+        DummySchema,
+        model="mymodel",
+        stage="token_limit_test",
+        max_tokens=256,
+    )
+    assert fake.calls[0]["max_tokens"] == 256
+
+
+@pytest.mark.asyncio
 async def test_stage_failure_has_raw_content():
     fake = FakeLLMClient(default_content="NOT JSON AT ALL")
     result = await structured_call(

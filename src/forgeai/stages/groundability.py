@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from dataclasses import dataclass
@@ -113,75 +114,76 @@ class GroundabilityGuardStage:
 
         prompt_template = (Path("prompts") / "groundability_check.md").read_text()
         system_prompt = (Path("prompts") / "groundability_system.md").read_text()
+        semaphore = asyncio.Semaphore(settings.model_call_concurrency)
 
-        for topic in topics:
+        async def assess_topic(topic: str) -> TopicCoverage | StageFailure:
             # 1. Retrieve top chunks for topic
-            results = await input.retriever.retrieve(
-                query=topic,
-                client=client,
-                top_k=3,
-                hybrid_alpha=0.5,
-            )
-
-            if not results or results[0].score < 0.15:
-                # Immediate unsupported: no relevant chunks retrieved
-                tc = TopicCoverage(
-                    topic=topic,
-                    status=CoverageStatus.UNSUPPORTED,
-                    retrieval_score=results[0].score if results else 0.0,
-                    evidence=[],
-                    rationale="No relevant text retrieved from repository documents.",
+            async with semaphore:
+                results = await input.retriever.retrieve(
+                    query=topic,
+                    client=client,
+                    top_k=3,
+                    hybrid_alpha=0.5,
                 )
-                coverages.append(tc)
-                unsupported_topics.append(topic)
-                continue
 
-            top_score = results[0].score
-            citations = [r.citation for r in results]
-            evidence_text = "\n\n".join(
-                f"[Source: {r.chunk.source_file} score={r.score:.2f}]:\n{r.chunk.text}"
-                for r in results
-            )
+                if not results or results[0].score < 0.15:
+                    return TopicCoverage(
+                        topic=topic,
+                        status=CoverageStatus.UNSUPPORTED,
+                        retrieval_score=results[0].score if results else 0.0,
+                        evidence=[],
+                        rationale="No relevant text retrieved from repository documents.",
+                    )
 
-            # 2. LLM Entailment check
-            prompt = prompt_template.replace("{{ topic }}", topic).replace(
-                "{{ evidence_chunks }}", evidence_text
-            )
-            messages = [
-                Message(role="system", content=system_prompt),
-                Message(role="user", content=prompt),
-            ]
+                top_score = results[0].score
+                citations = [r.citation for r in results]
+                evidence_text = "\n\n".join(
+                    f"[Source: {r.chunk.source_file} score={r.score:.2f}]:\n{r.chunk.text}"
+                    for r in results
+                )
 
-            entailment = await structured_call(
-                client=client,
-                messages=messages,
-                schema=EntailmentCheckOutput,
-                model=settings.default_model,
-                stage=self.name,
-                run_dir=run_dir,
-                max_retries=settings.max_retries,
-            )
+                # 2. LLM Entailment check
+                prompt = prompt_template.replace("{{ topic }}", topic).replace(
+                    "{{ evidence_chunks }}", evidence_text
+                )
+                messages = [
+                    Message(role="system", content=system_prompt),
+                    Message(role="user", content=prompt),
+                ]
+
+                entailment = await structured_call(
+                    client=client,
+                    messages=messages,
+                    schema=EntailmentCheckOutput,
+                    model=settings.default_model,
+                    stage=self.name,
+                    run_dir=run_dir,
+                    max_retries=settings.max_retries,
+                    max_tokens=256,
+                )
 
             if isinstance(entailment, StageFailure):
+                return entailment
+            return TopicCoverage(
+                topic=topic,
+                status=entailment.status,
+                retrieval_score=round(top_score, 3),
+                evidence=citations,
+                rationale=entailment.rationale,
+            )
+
+        results = await asyncio.gather(*(assess_topic(topic) for topic in topics))
+        coverages = []
+        unsupported_topics = []
+        for topic, result in zip(topics, results, strict=True):
+            if isinstance(result, StageFailure):
                 raise RuntimeError(
                     f"Groundability check failed for '{topic}': "
-                    f"{entailment.last_validation_error or entailment.reason}"
+                    f"{result.last_validation_error or result.reason}"
                 )
-            status = entailment.status
-            rationale = entailment.rationale
-
-            if status == CoverageStatus.UNSUPPORTED:
+            coverages.append(result)
+            if result.status == CoverageStatus.UNSUPPORTED:
                 unsupported_topics.append(topic)
-
-            coverages.append(
-                TopicCoverage(
-                    topic=topic,
-                    status=status,
-                    retrieval_score=round(top_score, 3),
-                    evidence=citations,
-                    rationale=rationale,
-                )
-            )
 
         n_unsupported = len(unsupported_topics)
         total_topics = len(topics)

@@ -77,6 +77,7 @@ async def structured_call(
     run_dir: Path | None = None,
     max_retries: int = 2,
     temperature: float = 0.0,
+    max_tokens: int = 2048,
 ) -> T | StageFailure:
     """Call the LLM and return a validated instance of `schema`.
 
@@ -93,6 +94,7 @@ async def structured_call(
                 messages,
                 model=model,
                 temperature=temperature,
+                max_tokens=max_tokens,
                 response_format=schema,
             )
         except Exception as exc:
@@ -191,7 +193,12 @@ async def structured_call(
     ]
     t0 = time.perf_counter()
     try:
-        repair_resp = await client.complete(repair_messages, model=model, temperature=0.0)
+        repair_resp = await client.complete(
+            repair_messages,
+            model=model,
+            temperature=0.0,
+            max_tokens=max_tokens,
+        )
         latency_ms = (time.perf_counter() - t0) * 1000
         repaired = schema.model_validate_json(repair_resp.content)
         _write_trace(
