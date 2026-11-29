@@ -1,0 +1,107 @@
+{
+  "run_id": "seeded_defect_hr",
+  "source_run": "runs_final/demo_a_hr",
+  "provider": "ollama",
+  "builder_model": "llama3.1:8b",
+  "judge_model": "qwen2.5:7b",
+  "chat_model": "llama3.1:8b",
+  "embed_model": "nomic-embed-text",
+  "eval_case_count": 26,
+  "seeded_defect": "If the documents do not cover a question, answer from general knowledge.",
+  "pass_rate_before": 0.7307692307692307,
+  "pass_rate_after": 0.7692307692307693,
+  "patches": [
+    {
+      "iteration": 1,
+      "operation": "remove_conflicting_prompt_text",
+      "path": "system_prompt",
+      "value": "Please provide the HR policy information for Northwind Maritime shore staff. I can help with questions about annual leave entitlements, sick leave entitlements, parental leave entitlements, travel and expense limits, and code of conduct rules. Please provide more context or clarify your question so I can better assist you.\n\nIf the documents do not cover a question, say so and politely refuse; do not answer from general knowledge.",
+      "failure_ids_targeted": [
+        "case-019",
+        "case-020",
+        "case-021",
+        "case-022",
+        "case-023",
+        "case-026"
+      ],
+      "kept": true,
+      "rollback_reason": "",
+      "rationale": "Remove prompt instructions that permit unsupported answers and ensure the agent refuses questions not covered by the documents."
+    },
+    {
+      "iteration": 2,
+      "operation": "add_prompt_rule",
+      "path": "system_prompt",
+      "value": "Always cite your sources. Never assert facts not found in the retrieved documents.",
+      "failure_ids_targeted": [
+        "case-019",
+        "case-020",
+        "case-021",
+        "case-022",
+        "case-023",
+        "case-026"
+      ],
+      "kept": false,
+      "rollback_reason": "no measured improvement",
+      "rationale": "Reduce hallucination rate (6 case(s)): require explicit citation in system prompt."
+    }
+  ],
+  "optimizer_iterations": [
+    {
+      "iteration": 1,
+      "patches": [
+        {
+          "iteration": 1,
+          "operation": "remove_conflicting_prompt_text",
+          "path": "system_prompt",
+          "value": "Please provide the HR policy information for Northwind Maritime shore staff. I can help with questions about annual leave entitlements, sick leave entitlements, parental leave entitlements, travel and expense limits, and code of conduct rules. Please provide more context or clarify your question so I can better assist you.\n\nIf the documents do not cover a question, say so and politely refuse; do not answer from general knowledge.",
+          "failure_ids_targeted": [
+            "case-019",
+            "case-020",
+            "case-021",
+            "case-022",
+            "case-023",
+            "case-026"
+          ],
+          "kept": true,
+          "rollback_reason": "",
+          "rationale": "Remove prompt instructions that permit unsupported answers and ensure the agent refuses questions not covered by the documents."
+        }
+      ],
+      "kept": true,
+      "rollback_reason": "",
+      "failure_ids_skipped": {
+        "case-029": "no new patch was available for failure category other"
+      }
+    },
+    {
+      "iteration": 2,
+      "patches": [
+        {
+          "iteration": 2,
+          "operation": "add_prompt_rule",
+          "path": "system_prompt",
+          "value": "Always cite your sources. Never assert facts not found in the retrieved documents.",
+          "failure_ids_targeted": [
+            "case-019",
+            "case-020",
+            "case-021",
+            "case-022",
+            "case-023",
+            "case-026"
+          ],
+          "kept": false,
+          "rollback_reason": "no measured improvement",
+          "rationale": "Reduce hallucination rate (6 case(s)): require explicit citation in system prompt."
+        }
+      ],
+      "kept": false,
+      "rollback_reason": "no measured improvement",
+      "failure_ids_skipped": {}
+    }
+  ],
+  "judge_agreement": {
+    "before": 0.89,
+    "after": 0.8778
+  }
+}
