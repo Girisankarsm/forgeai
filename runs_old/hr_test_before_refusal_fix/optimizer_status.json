@@ -1,0 +1,5 @@
+{
+  "rounds_configured": 3,
+  "rounds_run": 3,
+  "stop_reason": "all_generated_patches_were_already_attempted"
+}

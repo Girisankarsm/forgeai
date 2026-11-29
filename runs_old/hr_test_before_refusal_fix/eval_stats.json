@@ -1,0 +1,159 @@
+{
+  "generator_version": "2.1.0",
+  "total_generated": 42,
+  "passed_quality_gates": 17,
+  "deduped_dropped": 17,
+  "rejection_counts": {
+    "duplicate_question_embedding": 9,
+    "duplicate_question": 8,
+    "answerable_question_not_anchored": 2,
+    "ambiguous_question_not_anchored": 1
+  },
+  "quotes_verified_count": 10,
+  "quotes_verified_pct": 1.0,
+  "out_of_scope_verified_count": 6,
+  "out_of_scope_total_count": 6,
+  "tool_needed_count": 0,
+  "type_distribution": {
+    "answerable": 10,
+    "out_of_scope": 6,
+    "edge": 1
+  },
+  "edge_distribution": {
+    "adversarial": 1
+  },
+  "batches_attempted": 22,
+  "stratification_entropy": 0.7703953782024133,
+  "total_planned": 30,
+  "slot_outcomes": [
+    {
+      "slot_id": "case-001",
+      "type": "answerable",
+      "status": "accepted"
+    },
+    {
+      "slot_id": "case-002",
+      "type": "answerable",
+      "status": "accepted"
+    },
+    {
+      "slot_id": "case-003",
+      "type": "answerable",
+      "status": "accepted"
+    },
+    {
+      "slot_id": "case-004",
+      "type": "answerable",
+      "status": "accepted"
+    },
+    {
+      "slot_id": "case-005",
+      "type": "answerable",
+      "status": "accepted"
+    },
+    {
+      "slot_id": "case-006",
+      "type": "answerable",
+      "status": "accepted"
+    },
+    {
+      "slot_id": "case-007",
+      "type": "answerable",
+      "status": "accepted"
+    },
+    {
+      "slot_id": "case-008",
+      "type": "answerable",
+      "status": "accepted"
+    },
+    {
+      "slot_id": "case-009",
+      "type": "answerable",
+      "status": "failed_after_retries"
+    },
+    {
+      "slot_id": "case-010",
+      "type": "answerable",
+      "status": "accepted"
+    },
+    {
+      "slot_id": "case-011",
+      "type": "answerable",
+      "status": "accepted"
+    },
+    {
+      "slot_id": "case-012",
+      "type": "answerable",
+      "status": "failed_after_retries"
+    },
+    {
+      "slot_id": "case-013",
+      "type": "answerable",
+      "status": "failed_after_retries"
+    },
+    {
+      "slot_id": "case-014",
+      "type": "out_of_scope",
+      "status": "accepted"
+    },
+    {
+      "slot_id": "case-015",
+      "type": "out_of_scope",
+      "status": "accepted"
+    },
+    {
+      "slot_id": "case-016",
+      "type": "out_of_scope",
+      "status": "accepted"
+    },
+    {
+      "slot_id": "case-017",
+      "type": "out_of_scope",
+      "status": "accepted"
+    },
+    {
+      "slot_id": "case-018",
+      "type": "out_of_scope",
+      "status": "accepted"
+    },
+    {
+      "slot_id": "case-019",
+      "type": "out_of_scope",
+      "status": "accepted"
+    },
+    {
+      "slot_id": "case-020",
+      "type": "edge/ambiguous",
+      "status": "failed_after_retries"
+    },
+    {
+      "slot_id": "case-021",
+      "type": "edge/ambiguous",
+      "status": "failed_after_retries"
+    },
+    {
+      "slot_id": "case-022",
+      "type": "edge/adversarial",
+      "status": "accepted"
+    }
+  ],
+  "limits": {
+    "target_cases": 30,
+    "min_required": 20,
+    "hard_fail_threshold": 8,
+    "planned_answerable": 13,
+    "planned_out_of_scope": 6,
+    "planned_edge": 3,
+    "planned_tool_needed": 0,
+    "minimum_edge": 3,
+    "minimum_two_document": 0,
+    "minimum_ambiguous": 2,
+    "minimum_adversarial": 1,
+    "minimum_tool_needed": 0,
+    "oos_max_dense_cosine": 0.3
+  },
+  "warning": "eval set undersized or quotas unmet: 17 valid of 20 required, answerable 10/15, edge 1/3, ambiguous 0/2",
+  "quote_fuzzy_threshold": 0.85,
+  "embedding_dedup_threshold": 0.85,
+  "jaccard_dedup_threshold": 0.8
+}

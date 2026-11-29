@@ -1,0 +1,69 @@
+{
+  "run_id": "run_1795971009_9bf10b",
+  "created_at": "2026-11-29T16:50:09.463109Z",
+  "stages": [
+    {
+      "name": "intake",
+      "status": "done",
+      "started_at": null,
+      "finished_at": null,
+      "error": null,
+      "error_code": null,
+      "degradation_reason": null,
+      "input_hash": "ea862c19615eca4e2e81f72b07a8c702d1534b1c2ff17a93dab83c11d8a16aeb"
+    },
+    {
+      "name": "groundability",
+      "status": "done",
+      "started_at": null,
+      "finished_at": null,
+      "error": null,
+      "error_code": null,
+      "degradation_reason": null,
+      "input_hash": "95f35552cc9888f0cb0ac7f9b05c219f244d6d523d16cfefae49ba0976af42f0"
+    },
+    {
+      "name": "generator",
+      "status": "done",
+      "started_at": null,
+      "finished_at": null,
+      "error": null,
+      "error_code": null,
+      "degradation_reason": null,
+      "input_hash": "c28814ef0efb85f838adb7cff4040533bce7f144510baeb9e9f2a0772b0dabf7"
+    },
+    {
+      "name": "eval_generator",
+      "status": "degraded",
+      "started_at": null,
+      "finished_at": null,
+      "error": null,
+      "error_code": null,
+      "degradation_reason": "eval set undersized or quotas unmet: 17 valid of 20 required, answerable 10/15, edge 1/3, ambiguous 0/2",
+      "input_hash": "1cd1b1d614840a31825a62e6258ebd8ea0b31553c5260e190a04270e0ec71fba"
+    },
+    {
+      "name": "optimizer",
+      "status": "done",
+      "started_at": null,
+      "finished_at": null,
+      "error": null,
+      "error_code": null,
+      "degradation_reason": null,
+      "input_hash": "99ce3c12f62e324bbdf57b2bcb182294e1a4822e731e9abe69d30ffbf6902e4e"
+    }
+  ],
+  "total_prompt_tokens": 0,
+  "total_completion_tokens": 0,
+  "total_latency_ms": 0.0,
+  "blocked": false,
+  "warn": true,
+  "cancelled": false,
+  "interrupted": false,
+  "paused_at_checkpoint": false,
+  "approved": false,
+  "status": "completed_with_warnings",
+  "failed_stage": null,
+  "failed_reason_code": null,
+  "failed_reason": null
+}

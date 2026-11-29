@@ -1,0 +1,10 @@
+File: leave_policy_test.md
+# Staff Leave Policy (Test Document)
+## Annual Leave
+## Sick Leave
+## Parental Leave
+## Requesting Leave
+## Public Holidays
+Full-time staff receive 24 days of paid annual leave per calendar year. Leave accrues monthly at 2 days per month. Up to 5 unused days may be carried over into the next year; any further unused days expire on 31 March.
+Staff may take up to 10 paid sick days per year. A medical certificate is required for absences longer than 3 consecutive days. Sick leave does not carry over.
+Primary caregivers receive 16 weeks of paid parental leave. Secondary caregivers receive 4 weeks.

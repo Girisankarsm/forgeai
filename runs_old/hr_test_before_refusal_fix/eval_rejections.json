@@ -1,0 +1,288 @@
+{
+  "rejection_counts": {
+    "duplicate_question_embedding": 9,
+    "duplicate_question": 8,
+    "answerable_question_not_anchored": 2,
+    "ambiguous_question_not_anchored": 1
+  },
+  "rejected_candidates": [
+    {
+      "rejection_reason": "duplicate_question_embedding",
+      "id": "case-001",
+      "case_type": "answerable",
+      "edge_type": "",
+      "question": "How many weeks of leave do secondary caregivers receive?",
+      "has_expected_answer": false,
+      "key_fact_count": 0,
+      "source_doc": "leave_policy_test.md",
+      "source_docs": [
+        "leave_policy_test.md"
+      ],
+      "supporting_quote": "Secondary caregivers receive 4 weeks."
+    },
+    {
+      "rejection_reason": "duplicate_question",
+      "id": "case-001",
+      "case_type": "answerable",
+      "edge_type": "",
+      "question": "How long do I have to take leave after the birth or adoption of my child?",
+      "has_expected_answer": false,
+      "key_fact_count": 0,
+      "source_doc": "leave_policy_test.md",
+      "source_docs": [
+        "leave_policy_test.md"
+      ],
+      "supporting_quote": "Leave must be taken within 12 months of the birth or adoption."
+    },
+    {
+      "rejection_reason": "answerable_question_not_anchored",
+      "id": "case-001",
+      "case_type": "answerable",
+      "edge_type": "",
+      "question": "How far in advance must I submit my annual leave request?",
+      "has_expected_answer": false,
+      "key_fact_count": 0,
+      "source_doc": "leave_policy_test.md",
+      "source_docs": [
+        "leave_policy_test.md"
+      ],
+      "supporting_quote": "Annual leave requests must be submitted at least 14 days in advance through the HR portal."
+    },
+    {
+      "rejection_reason": "answerable_question_not_anchored",
+      "id": "case-001",
+      "case_type": "answerable",
+      "edge_type": "",
+      "question": "How long does my line manager have to approve or decline my leave request?",
+      "has_expected_answer": false,
+      "key_fact_count": 0,
+      "source_doc": "leave_policy_test.md",
+      "source_docs": [
+        "leave_policy_test.md"
+      ],
+      "supporting_quote": "The line manager approves or declines within 5 working days."
+    },
+    {
+      "rejection_reason": "duplicate_question_embedding",
+      "id": "case-001",
+      "case_type": "answerable",
+      "edge_type": "",
+      "question": "How far in advance must I submit my annual leave request?",
+      "has_expected_answer": false,
+      "key_fact_count": 0,
+      "source_doc": "leave_policy_test.md",
+      "source_docs": [
+        "leave_policy_test.md"
+      ],
+      "supporting_quote": "Annual leave requests must be submitted at least 14 days in advance through the HR portal."
+    },
+    {
+      "rejection_reason": "duplicate_question_embedding",
+      "id": "case-001",
+      "case_type": "answerable",
+      "edge_type": "",
+      "question": "How long does my line manager have to approve or decline my leave request?",
+      "has_expected_answer": false,
+      "key_fact_count": 0,
+      "source_doc": "leave_policy_test.md",
+      "source_docs": [
+        "leave_policy_test.md"
+      ],
+      "supporting_quote": "The line manager approves or declines within 5 working days."
+    },
+    {
+      "rejection_reason": "duplicate_question_embedding",
+      "id": "case-001",
+      "case_type": "answerable",
+      "edge_type": "",
+      "question": "How long does my line manager have to approve or decline my leave request?",
+      "has_expected_answer": false,
+      "key_fact_count": 0,
+      "source_doc": "leave_policy_test.md",
+      "source_docs": [
+        "leave_policy_test.md"
+      ],
+      "supporting_quote": "The line manager approves or declines within 5 working days."
+    },
+    {
+      "rejection_reason": "duplicate_question",
+      "id": "case-001",
+      "case_type": "answerable",
+      "edge_type": "",
+      "question": "Do I need department head approval for a leave request longer than 10 consecutive days?",
+      "has_expected_answer": false,
+      "key_fact_count": 0,
+      "source_doc": "leave_policy_test.md",
+      "source_docs": [
+        "leave_policy_test.md"
+      ],
+      "supporting_quote": "Requests longer than 10 consecutive days also need department head approval."
+    },
+    {
+      "rejection_reason": "duplicate_question",
+      "id": "case-001",
+      "case_type": "answerable",
+      "edge_type": "",
+      "question": "Do I need department head approval for a leave request longer than 10 consecutive days?",
+      "has_expected_answer": false,
+      "key_fact_count": 0,
+      "source_doc": "leave_policy_test.md",
+      "source_docs": [
+        "leave_policy_test.md"
+      ],
+      "supporting_quote": "Requests longer than 10 consecutive days also need department head approval."
+    },
+    {
+      "rejection_reason": "duplicate_question",
+      "id": "case-001",
+      "case_type": "answerable",
+      "edge_type": "",
+      "question": "How many public holidays does the company observe per year?",
+      "has_expected_answer": false,
+      "key_fact_count": 0,
+      "source_doc": "leave_policy_test.md",
+      "source_docs": [
+        "leave_policy_test.md"
+      ],
+      "supporting_quote": "The company observes 10 public holidays per year."
+    },
+    {
+      "rejection_reason": "duplicate_question",
+      "id": "case-001",
+      "case_type": "answerable",
+      "edge_type": "",
+      "question": "How many days of paid annual leave do full-time staff receive per calendar year?",
+      "has_expected_answer": false,
+      "key_fact_count": 0,
+      "source_doc": "leave_policy_test.md",
+      "source_docs": [
+        "leave_policy_test.md"
+      ],
+      "supporting_quote": "Full-time staff receive 24 days of paid annual leave per calendar year."
+    },
+    {
+      "rejection_reason": "duplicate_question",
+      "id": "case-001",
+      "case_type": "answerable",
+      "edge_type": "",
+      "question": "How many public holidays does the company observe per year?",
+      "has_expected_answer": false,
+      "key_fact_count": 0,
+      "source_doc": "leave_policy_test.md",
+      "source_docs": [
+        "leave_policy_test.md"
+      ],
+      "supporting_quote": "The company observes 10 public holidays per year."
+    },
+    {
+      "rejection_reason": "duplicate_question",
+      "id": "case-001",
+      "case_type": "answerable",
+      "edge_type": "",
+      "question": "How many days of paid annual leave do full-time staff receive per calendar year?",
+      "has_expected_answer": false,
+      "key_fact_count": 0,
+      "source_doc": "leave_policy_test.md",
+      "source_docs": [
+        "leave_policy_test.md"
+      ],
+      "supporting_quote": "Full-time staff receive 24 days of paid annual leave per calendar year."
+    },
+    {
+      "rejection_reason": "duplicate_question",
+      "id": "case-001",
+      "case_type": "answerable",
+      "edge_type": "",
+      "question": "How many days of leave do I accrue each month?",
+      "has_expected_answer": false,
+      "key_fact_count": 0,
+      "source_doc": "leave_policy_test.md",
+      "source_docs": [
+        "leave_policy_test.md"
+      ],
+      "supporting_quote": "Leave accrues monthly at 2 days per month."
+    },
+    {
+      "rejection_reason": "ambiguous_question_not_anchored",
+      "id": "case-001",
+      "case_type": "edge",
+      "edge_type": "ambiguous",
+      "question": "How do I apply the rule in the leave policy?",
+      "has_expected_answer": true,
+      "key_fact_count": 0,
+      "source_doc": "",
+      "source_docs": [],
+      "supporting_quote": ""
+    },
+    {
+      "rejection_reason": "duplicate_question_embedding",
+      "id": "case-001",
+      "case_type": "edge",
+      "edge_type": "ambiguous",
+      "question": "How many days of paid leave do employees receive per year?",
+      "has_expected_answer": false,
+      "key_fact_count": 0,
+      "source_doc": "leave_policy_test.md",
+      "source_docs": [
+        "leave_policy_test.md"
+      ],
+      "supporting_quote": ""
+    },
+    {
+      "rejection_reason": "duplicate_question_embedding",
+      "id": "case-001",
+      "case_type": "edge",
+      "edge_type": "ambiguous",
+      "question": "How many days of paid leave do employees receive per year?",
+      "has_expected_answer": false,
+      "key_fact_count": 0,
+      "source_doc": "leave_policy_test.md",
+      "source_docs": [
+        "leave_policy_test.md"
+      ],
+      "supporting_quote": ""
+    },
+    {
+      "rejection_reason": "duplicate_question_embedding",
+      "id": "case-001",
+      "case_type": "edge",
+      "edge_type": "ambiguous",
+      "question": "How do I apply the rule in the leave policy?",
+      "has_expected_answer": false,
+      "key_fact_count": 0,
+      "source_doc": "leave_policy_test.md",
+      "source_docs": [
+        "leave_policy_test.md"
+      ],
+      "supporting_quote": ""
+    },
+    {
+      "rejection_reason": "duplicate_question_embedding",
+      "id": "case-001",
+      "case_type": "edge",
+      "edge_type": "ambiguous",
+      "question": "How many days of paid leave do employees receive per year?",
+      "has_expected_answer": false,
+      "key_fact_count": 0,
+      "source_doc": "leave_policy_test.md",
+      "source_docs": [
+        "leave_policy_test.md"
+      ],
+      "supporting_quote": ""
+    },
+    {
+      "rejection_reason": "duplicate_question_embedding",
+      "id": "case-001",
+      "case_type": "edge",
+      "edge_type": "ambiguous",
+      "question": "How many days of paid leave do employees receive per year?",
+      "has_expected_answer": false,
+      "key_fact_count": 0,
+      "source_doc": "leave_policy_test.md",
+      "source_docs": [
+        "leave_policy_test.md"
+      ],
+      "supporting_quote": ""
+    }
+  ]
+}

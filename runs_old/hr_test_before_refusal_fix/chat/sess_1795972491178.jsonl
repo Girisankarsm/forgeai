@@ -1,0 +1,4 @@
+{"id": "33118e7d", "role": "user", "content": "hi", "timestamp": 1795974995.88852}
+{"id": "20cf3db5", "role": "assistant", "content": "Hello! I am HR_Leave_Policies. How can I assist you with the policy documents today?", "citations": [], "tool_calls": [], "refused": false, "timestamp": 1795974996.281736}
+{"id": "da1e2f16", "role": "user", "content": "Can I claim expenses for my family's vacation?", "timestamp": 1795975024.195018}
+{"id": "7d21b35e", "role": "assistant", "content": "That topic isn't covered by these policy documents (claim expenses for my family). I can help with Annual Leave, Sick Leave, Parental Leave, Requesting Leave, Public Holidays, Staff expenses inquiries, expenses. For other matters, please contact HR.", "citations": [], "tool_calls": [], "refused": true, "timestamp": 1795975034.9252071}

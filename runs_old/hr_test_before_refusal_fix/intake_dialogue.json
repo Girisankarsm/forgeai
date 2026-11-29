@@ -1,0 +1,15 @@
+{
+  "questions": [
+    {
+      "id": "uncovered_expenses",
+      "question": "Should the assistant also handle staff expenses inquiries, or is leave the only scope of assistance?",
+      "why": "The brief mentions HR questions including expenses, but the documents only cover leave policies.",
+      "default": "The assistant should only handle leave inquiries unless specified otherwise."
+    }
+  ],
+  "answers": {
+    "uncovered_expenses": "The assistant should only handle leave inquiries unless specified otherwise."
+  },
+  "source": "auto_default",
+  "max_questions": 5
+}

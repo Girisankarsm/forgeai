@@ -1,0 +1,107 @@
+[
+  {
+    "iteration": 1,
+    "timestamp": "2026-11-29T17:41:06.783847Z",
+    "patches": [
+      {
+        "op": "add_prompt_rule",
+        "path": "system_prompt",
+        "value": "Always cite your sources. Never assert facts not found in the retrieved documents.",
+        "before": null,
+        "after": null,
+        "targets_failure_ids": [
+          "case-014",
+          "case-015",
+          "case-016",
+          "case-017",
+          "case-018",
+          "case-019",
+          "case-022"
+        ],
+        "rationale": "Reduce hallucination rate (7 case(s)): require explicit citation in system prompt."
+      }
+    ],
+    "score_before": 0.5882352941176471,
+    "score_after": 0.5882352941176471,
+    "per_category_failures": {
+      "hallucination": 7
+    },
+    "failure_ids_addressed": [
+      "case-014",
+      "case-015",
+      "case-016",
+      "case-017",
+      "case-018",
+      "case-019",
+      "case-022"
+    ],
+    "failure_ids_skipped": {},
+    "kept": false,
+    "rollback_reason": "no measured improvement",
+    "iteration_warning": ""
+  },
+  {
+    "iteration": 2,
+    "timestamp": "2026-11-29T17:48:12.142197Z",
+    "patches": [
+      {
+        "op": "set_chunk_size",
+        "path": "chunking.size",
+        "value": 448,
+        "before": null,
+        "after": null,
+        "targets_failure_ids": [
+          "case-014",
+          "case-015",
+          "case-016",
+          "case-017",
+          "case-018",
+          "case-019",
+          "case-022"
+        ],
+        "rationale": "Reduce chunk size from 512 to 448 for more precise retrieval against hallucination-prone cases."
+      }
+    ],
+    "score_before": 0.5882352941176471,
+    "score_after": 0.5882352941176471,
+    "per_category_failures": {
+      "hallucination": 7
+    },
+    "failure_ids_addressed": [
+      "case-014",
+      "case-015",
+      "case-016",
+      "case-017",
+      "case-018",
+      "case-019",
+      "case-022"
+    ],
+    "failure_ids_skipped": {},
+    "kept": false,
+    "rollback_reason": "no measured improvement",
+    "iteration_warning": "iteration was not re-evaluated or patch had no effect"
+  },
+  {
+    "iteration": 3,
+    "timestamp": "2026-11-29T17:48:12.146599Z",
+    "patches": [],
+    "score_before": 0.5882352941176471,
+    "score_after": 0.5882352941176471,
+    "per_category_failures": {
+      "hallucination": 7
+    },
+    "failure_ids_addressed": [],
+    "failure_ids_skipped": {
+      "case-014": "all generated patches for this failure were already attempted",
+      "case-015": "all generated patches for this failure were already attempted",
+      "case-016": "all generated patches for this failure were already attempted",
+      "case-017": "all generated patches for this failure were already attempted",
+      "case-018": "all generated patches for this failure were already attempted",
+      "case-019": "all generated patches for this failure were already attempted",
+      "case-022": "all generated patches for this failure were already attempted"
+    },
+    "kept": false,
+    "rollback_reason": "all generated patches were already attempted",
+    "iteration_warning": "iteration was not re-evaluated or patch had no effect"
+  }
+]

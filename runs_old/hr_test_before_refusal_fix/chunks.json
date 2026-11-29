@@ -1,0 +1,35 @@
+[
+  {
+    "chunk_id": "leave_policy_test.md#0_6e1655b9",
+    "source_file": "leave_policy_test.md",
+    "text": "# Staff Leave Policy (Test Document)\n\n## Annual Leave\nFull-time staff receive 24 days of paid annual leave per calendar year. Leave accrues monthly at 2 days per month. Up to 5 unused days may be carried over into the next year; any further unused days expire on 31 March.\n\n## Sick Leave\nStaff may take up to 10 paid sick days per year. A medical certificate is required for absences longer than 3 consecutive days. Sick leave does not carry over.\n\n## Parental Leave",
+    "span_start": 0,
+    "span_end": 466,
+    "metadata": {
+      "doc_type": "md",
+      "chunk_index": 0
+    }
+  },
+  {
+    "chunk_id": "leave_policy_test.md#1_ecf0bc53",
+    "source_file": "leave_policy_test.md",
+    "text": "ecutive days. Sick leave does not carry over.\n\n## Parental Leave\nPrimary caregivers receive 16 weeks of paid parental leave. Secondary caregivers receive 4 weeks. Leave must be taken within 12 months of the birth or adoption.\n\n## Requesting Leave\nAnnual leave requests must be submitted at least 14 days in advance through the HR portal. The line manager approves or declines within 5 working days. Requests longer than 10 consecutive days also need department head approval.\n\n## Public Holidays",
+    "span_start": 402,
+    "span_end": 897,
+    "metadata": {
+      "doc_type": "md",
+      "chunk_index": 1
+    }
+  },
+  {
+    "chunk_id": "leave_policy_test.md#2_9b9f965e",
+    "source_file": "leave_policy_test.md",
+    "text": "ive days also need department head approval.\n\n## Public Holidays\nThe company observes 10 public holidays per year. If a public holiday falls on a weekend, no substitute day is given.",
+    "span_start": 833,
+    "span_end": 1015,
+    "metadata": {
+      "doc_type": "md",
+      "chunk_index": 2
+    }
+  }
+]

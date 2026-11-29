@@ -1,0 +1,53 @@
+{
+  "run_id": "run_1795971009_9bf10b",
+  "iterations": [
+    {
+      "iteration": 0,
+      "score_mean": 0.5745593453510436,
+      "score_ci_low": 0.3600544264299978,
+      "score_ci_high": 0.7838894320978518,
+      "n_cases": 17,
+      "n_passed": 10,
+      "pass_rate": 0.5882352941176471,
+      "n_failing": 7,
+      "judge_agreement": 0.9661,
+      "judge_unavailable_count": 0,
+      "per_category": {
+        "hallucination": 7
+      }
+    },
+    {
+      "iteration": 1,
+      "score_mean": 0.5699371119415508,
+      "score_ci_low": 0.3600544264299978,
+      "score_ci_high": 0.7838894320978518,
+      "n_cases": 17,
+      "n_passed": 10,
+      "pass_rate": 0.5882352941176471,
+      "n_failing": 7,
+      "judge_agreement": 0.9663,
+      "judge_unavailable_count": 0,
+      "per_category": {
+        "hallucination": 7
+      }
+    },
+    {
+      "iteration": 2,
+      "score_mean": 0.5745593453510436,
+      "score_ci_low": 0.3600544264299978,
+      "score_ci_high": 0.7838894320978518,
+      "n_cases": 17,
+      "n_passed": 10,
+      "pass_rate": 0.5882352941176471,
+      "n_failing": 7,
+      "judge_agreement": 0.9661,
+      "judge_unavailable_count": 0,
+      "per_category": {
+        "hallucination": 7
+      }
+    }
+  ],
+  "final_score": 0.5882352941176471,
+  "final_mean_score": 0.5745593453510436,
+  "ci_seed": 42
+}

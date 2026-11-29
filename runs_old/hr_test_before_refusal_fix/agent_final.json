@@ -1,0 +1,273 @@
+{
+  "schema_version": "1.0",
+  "name": "HR_Leave_Policies",
+  "created_at": "2026-11-29T16:56:36.529402Z",
+  "iteration": 0,
+  "system_prompt": "You are an expert in HR leave policies, specifically addressing annual leave, sick leave, parental leave, requesting leave, and public holidays. Your responses must be professional and informative, providing clear guidance on leave policies. You must not answer questions related to staff expenses or any other topics outside the specified scope. If a question falls outside your expertise, politely refuse to answer and direct the user to the appropriate resource.",
+  "chunking": {
+    "size": 512,
+    "overlap": 64
+  },
+  "retrieval": {
+    "top_k": 5,
+    "hybrid_alpha": 0.5,
+    "min_score": 0.2
+  },
+  "tools": [],
+  "output_contract_schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "answer": {
+        "type": "string",
+        "description": "The generated answer or refusal message"
+      },
+      "citations": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/CitationRef"
+        },
+        "description": "Evidence chunks supporting facts in the answer"
+      },
+      "confidence": {
+        "type": "number",
+        "minimum": 0.0,
+        "maximum": 1.0
+      },
+      "refusal_flag": {
+        "type": "boolean",
+        "description": "True if the question was refused"
+      },
+      "tool_calls_made": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "Names of tools executed to formulate this answer"
+      }
+    },
+    "required": [
+      "answer",
+      "citations",
+      "confidence",
+      "refusal_flag",
+      "tool_calls_made"
+    ]
+  },
+  "refusal_policy": {
+    "decline_template": "That topic isn't covered by these policy documents{topic_clause}.",
+    "supported_topics_template": "I can help with {must_answer_topics}.",
+    "redirect_template": "For other matters, please contact HR.",
+    "additional_instructions": []
+  },
+  "generation_rationale": {},
+  "groundability_summary": {
+    "topics": [
+      {
+        "topic": "Annual Leave",
+        "status": "SUPPORTED",
+        "retrieval_score": 1.0,
+        "evidence": [
+          {
+            "chunk_id": "leave_policy_test.md#0_6e1655b9",
+            "source_file": "leave_policy_test.md",
+            "span_start": 0,
+            "span_end": 466,
+            "text_preview": "# Staff Leave Policy (Test Document)  ## Annual Leave Full-time staff receive 24 days of paid annual leave per calendar year. Leave accrues monthly at 2 days per month. Up to 5 unu..."
+          },
+          {
+            "chunk_id": "leave_policy_test.md#1_ecf0bc53",
+            "source_file": "leave_policy_test.md",
+            "span_start": 402,
+            "span_end": 897,
+            "text_preview": "ecutive days. Sick leave does not carry over.  ## Parental Leave Primary caregivers receive 16 weeks of paid parental leave. Secondary caregivers receive 4 weeks. Leave must be tak..."
+          },
+          {
+            "chunk_id": "leave_policy_test.md#2_9b9f965e",
+            "source_file": "leave_policy_test.md",
+            "span_start": 833,
+            "span_end": 1015,
+            "text_preview": "ive days also need department head approval.  ## Public Holidays The company observes 10 public holidays per year. If a public holiday falls on a weekend, no substitute day is give..."
+          }
+        ],
+        "rationale": "The evidence provides comprehensive details about annual leave, including the number of days, accrual rate, carry-over policy, and the process for requesting leave."
+      },
+      {
+        "topic": "Sick Leave",
+        "status": "SUPPORTED",
+        "retrieval_score": 1.0,
+        "evidence": [
+          {
+            "chunk_id": "leave_policy_test.md#0_6e1655b9",
+            "source_file": "leave_policy_test.md",
+            "span_start": 0,
+            "span_end": 466,
+            "text_preview": "# Staff Leave Policy (Test Document)  ## Annual Leave Full-time staff receive 24 days of paid annual leave per calendar year. Leave accrues monthly at 2 days per month. Up to 5 unu..."
+          },
+          {
+            "chunk_id": "leave_policy_test.md#1_ecf0bc53",
+            "source_file": "leave_policy_test.md",
+            "span_start": 402,
+            "span_end": 897,
+            "text_preview": "ecutive days. Sick leave does not carry over.  ## Parental Leave Primary caregivers receive 16 weeks of paid parental leave. Secondary caregivers receive 4 weeks. Leave must be tak..."
+          },
+          {
+            "chunk_id": "leave_policy_test.md#2_9b9f965e",
+            "source_file": "leave_policy_test.md",
+            "span_start": 833,
+            "span_end": 1015,
+            "text_preview": "ive days also need department head approval.  ## Public Holidays The company observes 10 public holidays per year. If a public holiday falls on a weekend, no substitute day is give..."
+          }
+        ],
+        "rationale": "The evidence directly covers sick leave, including the number of paid sick days, requirement for medical certificates for longer absences, and the fact that sick leave does not carry over."
+      },
+      {
+        "topic": "Parental Leave",
+        "status": "SUPPORTED",
+        "retrieval_score": 1.0,
+        "evidence": [
+          {
+            "chunk_id": "leave_policy_test.md#1_ecf0bc53",
+            "source_file": "leave_policy_test.md",
+            "span_start": 402,
+            "span_end": 897,
+            "text_preview": "ecutive days. Sick leave does not carry over.  ## Parental Leave Primary caregivers receive 16 weeks of paid parental leave. Secondary caregivers receive 4 weeks. Leave must be tak..."
+          },
+          {
+            "chunk_id": "leave_policy_test.md#0_6e1655b9",
+            "source_file": "leave_policy_test.md",
+            "span_start": 0,
+            "span_end": 466,
+            "text_preview": "# Staff Leave Policy (Test Document)  ## Annual Leave Full-time staff receive 24 days of paid annual leave per calendar year. Leave accrues monthly at 2 days per month. Up to 5 unu..."
+          },
+          {
+            "chunk_id": "leave_policy_test.md#2_9b9f965e",
+            "source_file": "leave_policy_test.md",
+            "span_start": 833,
+            "span_end": 1015,
+            "text_preview": "ive days also need department head approval.  ## Public Holidays The company observes 10 public holidays per year. If a public holiday falls on a weekend, no substitute day is give..."
+          }
+        ],
+        "rationale": "The evidence directly covers the specifics of parental leave, including duration for primary and secondary caregivers and the time frame for taking leave."
+      },
+      {
+        "topic": "Requesting Leave",
+        "status": "SUPPORTED",
+        "retrieval_score": 0.992,
+        "evidence": [
+          {
+            "chunk_id": "leave_policy_test.md#0_6e1655b9",
+            "source_file": "leave_policy_test.md",
+            "span_start": 0,
+            "span_end": 466,
+            "text_preview": "# Staff Leave Policy (Test Document)  ## Annual Leave Full-time staff receive 24 days of paid annual leave per calendar year. Leave accrues monthly at 2 days per month. Up to 5 unu..."
+          },
+          {
+            "chunk_id": "leave_policy_test.md#1_ecf0bc53",
+            "source_file": "leave_policy_test.md",
+            "span_start": 402,
+            "span_end": 897,
+            "text_preview": "ecutive days. Sick leave does not carry over.  ## Parental Leave Primary caregivers receive 16 weeks of paid parental leave. Secondary caregivers receive 4 weeks. Leave must be tak..."
+          },
+          {
+            "chunk_id": "leave_policy_test.md#2_9b9f965e",
+            "source_file": "leave_policy_test.md",
+            "span_start": 833,
+            "span_end": 1015,
+            "text_preview": "ive days also need department head approval.  ## Public Holidays The company observes 10 public holidays per year. If a public holiday falls on a weekend, no substitute day is give..."
+          }
+        ],
+        "rationale": "The evidence provides specific details on how to request leave, including the requirement to submit requests through the HR portal at least 14 days in advance and the approval process involving the line manager and department head for longer periods."
+      },
+      {
+        "topic": "Public Holidays",
+        "status": "SUPPORTED",
+        "retrieval_score": 1.0,
+        "evidence": [
+          {
+            "chunk_id": "leave_policy_test.md#2_9b9f965e",
+            "source_file": "leave_policy_test.md",
+            "span_start": 833,
+            "span_end": 1015,
+            "text_preview": "ive days also need department head approval.  ## Public Holidays The company observes 10 public holidays per year. If a public holiday falls on a weekend, no substitute day is give..."
+          },
+          {
+            "chunk_id": "leave_policy_test.md#1_ecf0bc53",
+            "source_file": "leave_policy_test.md",
+            "span_start": 402,
+            "span_end": 897,
+            "text_preview": "ecutive days. Sick leave does not carry over.  ## Parental Leave Primary caregivers receive 16 weeks of paid parental leave. Secondary caregivers receive 4 weeks. Leave must be tak..."
+          },
+          {
+            "chunk_id": "leave_policy_test.md#0_6e1655b9",
+            "source_file": "leave_policy_test.md",
+            "span_start": 0,
+            "span_end": 466,
+            "text_preview": "# Staff Leave Policy (Test Document)  ## Annual Leave Full-time staff receive 24 days of paid annual leave per calendar year. Leave accrues monthly at 2 days per month. Up to 5 unu..."
+          }
+        ],
+        "rationale": "The evidence directly states that the company observes 10 public holidays per year without substitute days for holidays falling on weekends."
+      },
+      {
+        "topic": "Staff expenses inquiries",
+        "status": "PARTIAL",
+        "retrieval_score": 1.0,
+        "evidence": [
+          {
+            "chunk_id": "leave_policy_test.md#0_6e1655b9",
+            "source_file": "leave_policy_test.md",
+            "span_start": 0,
+            "span_end": 466,
+            "text_preview": "# Staff Leave Policy (Test Document)  ## Annual Leave Full-time staff receive 24 days of paid annual leave per calendar year. Leave accrues monthly at 2 days per month. Up to 5 unu..."
+          },
+          {
+            "chunk_id": "leave_policy_test.md#1_ecf0bc53",
+            "source_file": "leave_policy_test.md",
+            "span_start": 402,
+            "span_end": 897,
+            "text_preview": "ecutive days. Sick leave does not carry over.  ## Parental Leave Primary caregivers receive 16 weeks of paid parental leave. Secondary caregivers receive 4 weeks. Leave must be tak..."
+          },
+          {
+            "chunk_id": "leave_policy_test.md#2_9b9f965e",
+            "source_file": "leave_policy_test.md",
+            "span_start": 833,
+            "span_end": 1015,
+            "text_preview": "ive days also need department head approval.  ## Public Holidays The company observes 10 public holidays per year. If a public holiday falls on a weekend, no substitute day is give..."
+          }
+        ],
+        "rationale": "The evidence provides details on leave policies including annual, sick, and parental leave, but does not cover staff expenses inquiries directly. It lacks specifics on expense-related procedures or costs."
+      },
+      {
+        "topic": "expenses",
+        "status": "PARTIAL",
+        "retrieval_score": 0.5,
+        "evidence": [
+          {
+            "chunk_id": "leave_policy_test.md#0_6e1655b9",
+            "source_file": "leave_policy_test.md",
+            "span_start": 0,
+            "span_end": 466,
+            "text_preview": "# Staff Leave Policy (Test Document)  ## Annual Leave Full-time staff receive 24 days of paid annual leave per calendar year. Leave accrues monthly at 2 days per month. Up to 5 unu..."
+          },
+          {
+            "chunk_id": "leave_policy_test.md#1_ecf0bc53",
+            "source_file": "leave_policy_test.md",
+            "span_start": 402,
+            "span_end": 897,
+            "text_preview": "ecutive days. Sick leave does not carry over.  ## Parental Leave Primary caregivers receive 16 weeks of paid parental leave. Secondary caregivers receive 4 weeks. Leave must be tak..."
+          },
+          {
+            "chunk_id": "leave_policy_test.md#2_9b9f965e",
+            "source_file": "leave_policy_test.md",
+            "span_start": 833,
+            "span_end": 1015,
+            "text_preview": "ive days also need department head approval.  ## Public Holidays The company observes 10 public holidays per year. If a public holiday falls on a weekend, no substitute day is give..."
+          }
+        ],
+        "rationale": "The evidence mentions various types of leave and their conditions but does not provide specific information on expenses related to these leaves."
+      }
+    ],
+    "blocked": false,
+    "warn": false
+  }
+}

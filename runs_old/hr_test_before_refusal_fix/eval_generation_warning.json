@@ -1,0 +1,34 @@
+{
+  "warning": "eval set undersized or quotas unmet: 17 valid of 20 required, answerable 10/15, edge 1/3, ambiguous 0/2",
+  "valid_cases": 17,
+  "required_cases": 20,
+  "type_distribution": {
+    "answerable": 10,
+    "out_of_scope": 6,
+    "edge": 1
+  },
+  "edge_distribution": {
+    "adversarial": 1
+  },
+  "rejection_counts": {
+    "duplicate_question_embedding": 9,
+    "duplicate_question": 8,
+    "answerable_question_not_anchored": 2,
+    "ambiguous_question_not_anchored": 1
+  },
+  "limits": {
+    "target_cases": 30,
+    "min_required": 20,
+    "hard_fail_threshold": 8,
+    "planned_answerable": 13,
+    "planned_out_of_scope": 6,
+    "planned_edge": 3,
+    "planned_tool_needed": 0,
+    "minimum_edge": 3,
+    "minimum_two_document": 0,
+    "minimum_ambiguous": 2,
+    "minimum_adversarial": 1,
+    "minimum_tool_needed": 0,
+    "oos_max_dense_cosine": 0.3
+  }
+}
