@@ -18,6 +18,7 @@ from forgeai.core.models import Requirements
 from forgeai.core.topic_filter import filter_document_topics
 from forgeai.ingest.loaders import LoadedDocument
 from forgeai.llm.base import Message
+from forgeai.llm.budget import BudgetExhausted
 from forgeai.llm.tracing import traced_complete
 from forgeai.settings import Settings
 
@@ -269,6 +270,8 @@ async def _generate_questions(
                 run_dir=run_dir,
                 response_format=IntakeQuestionsOutput,
             )
+        except BudgetExhausted:
+            raise
         except Exception as exc:
             log.warning("Intake question generation failed; proceeding without questions: %s", exc)
             return [], None
@@ -477,6 +480,8 @@ async def apply_answers(
                     parsed_requirements = Requirements.model_validate(payload)
             if parsed_requirements is not None:
                 break
+        except BudgetExhausted:
+            raise
         except Exception as exc:
             log.warning("Intake requirements response %s was invalid: %s", attempt + 1, exc)
         messages = [

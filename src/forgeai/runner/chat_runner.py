@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 
 from forgeai.core.models import DEFAULT_REFUSAL_TEXT, AgentDefinition, CitationRef
 from forgeai.llm.base import Message
+from forgeai.llm.budget import BudgetExhausted
 from forgeai.llm.tracing import traced_complete
 from forgeai.retrieval.hybrid import RetrievedChunk
 from forgeai.settings import LLMRoleConfig, get_settings
@@ -147,6 +148,8 @@ async def _detect_decline_with_no_facts(
             max_tokens=8,
         )
         return response.content.strip().upper() == "YES"
+    except BudgetExhausted:
+        raise
     except Exception:
         log.warning("Refusal detection call failed; using conservative text check.", exc_info=True)
         return bool(_DECLINE_REDIRECT_PATTERN.search(answer)) and not _numeric_facts(answer)

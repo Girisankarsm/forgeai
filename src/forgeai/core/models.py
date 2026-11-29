@@ -254,6 +254,10 @@ class RunState(BaseModel):
     run_id: str
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     stages: list[StageState] = Field(default_factory=list)
+    budget_tokens: int = 0
+    budget_exhausted: bool = False
+    budget_exhausted_stage: str | None = None
+    completion_reason: str | None = None
     total_prompt_tokens: int = 0
     total_completion_tokens: int = 0
     total_latency_ms: float = 0.0

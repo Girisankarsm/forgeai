@@ -158,6 +158,7 @@ async def run_optimizer(
     use_llm_rubric: bool = True,
     max_iterations: int = MAX_ITERATIONS,
     target_score: float = TARGET_SCORE,
+    improvement_threshold: float = 0.01,
     ci_seed: int = 42,
     judge_model: str | None = None,
     agent_evaluator: AgentEvaluator | None = None,
@@ -169,6 +170,8 @@ async def run_optimizer(
         raise ValueError(f"max_iterations must be between 1 and {MAX_ITERATIONS}")
     if not 0.0 <= target_score <= 1.0:
         raise ValueError("target_score must be between 0 and 1")
+    if improvement_threshold < 0.0:
+        raise ValueError("improvement_threshold must be non-negative")
 
     output_dir.mkdir(parents=True, exist_ok=True)
     selected_judge_model = judge_model or get_settings().role_config("judge").model
@@ -333,12 +336,19 @@ async def run_optimizer(
         candidate_score = candidate_iteration.pass_rate
 
         improved = candidate_score > current_score
+        score_gain = candidate_score - current_score
+        below_threshold = improved and score_gain < improvement_threshold
         identical_results = _result_signature(current_cases, outputs) == _result_signature(
             candidate_cases, candidate_outputs
         )
         iteration_warning = (
             "iteration was not re-evaluated or patch had no effect" if identical_results else ""
         )
+        if below_threshold:
+            iteration_warning = (
+                f"Score gain {score_gain:.4f} was below the "
+                f"{improvement_threshold:.4f} threshold; stopping early."
+            )
         addressed_ids = sorted(set(patch.targets_failure_ids))
         entry = ChangeLogEntry(
             iteration=iteration,
@@ -390,6 +400,24 @@ async def run_optimizer(
         current_score = candidate_score
         current_mean_score = candidate_iteration.score_mean
         final_report_path = iteration_dir / "judge_report.json"
+        if below_threshold:
+            stop_reason = "score_gain_below_threshold"
+            _append_trace(
+                output_dir,
+                "optimizer_iteration_done",
+                {
+                    "iteration": iteration,
+                    "duration_ms": (time.perf_counter() - iteration_started) * 1000,
+                    "score_before": entry.score_before,
+                    "score_after": entry.score_after,
+                    "score_gain": score_gain,
+                    "improvement_threshold": improvement_threshold,
+                    "kept": True,
+                    "stop_reason": stop_reason,
+                    "iteration_warning": iteration_warning,
+                },
+            )
+            break
         if current_score >= target_score:
             stop_reason = "target_score_reached"
             _append_trace(

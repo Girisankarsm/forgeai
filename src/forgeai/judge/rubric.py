@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from forgeai.judge.types import JudgeCaseInput
 from forgeai.llm.base import LLMClient, Message
+from forgeai.llm.budget import BudgetExhausted
 from forgeai.llm.tracing import traced_complete
 from forgeai.settings import get_settings
 
@@ -117,6 +118,8 @@ async def judge_with_rubric(
             completion_tokens += response.completion_tokens
             raw_outputs[label] = response.content
             parsed_scores.append(RubricScores.model_validate_json(response.content))
+        except BudgetExhausted:
+            raise
         except ValidationError as exc:
             errors[label] = str(exc)
         except Exception as exc:

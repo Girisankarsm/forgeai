@@ -22,6 +22,7 @@ def generate_markdown_report(
     changelog_data: list[dict[str, Any]] | None = None,
     builder_model: str | None = None,
     judge_model: str | None = None,
+    budget_exhaustion: dict[str, int | str] | None = None,
 ) -> str:
     """Generate an honest, brutalist Markdown report computed strictly from run artifacts."""
     settings = get_settings()
@@ -355,6 +356,20 @@ def generate_markdown_report(
                 f"`{ops}` | {failures} | {skipped} | {note} |"
             )
         lines.append("")
+
+    if budget_exhaustion is not None:
+        lines.extend(
+            [
+                "## Token Budget",
+                "",
+                "- **Status**: `budget_exhausted`",
+                f"- **Stage cut short**: `{budget_exhaustion['stage']}`",
+                f"- **Tokens used / budget**: "
+                f"{budget_exhaustion['tokens_used']:,} / "
+                f"{budget_exhaustion['budget_tokens']:,}",
+                "",
+            ]
+        )
 
     lines.extend(
         [

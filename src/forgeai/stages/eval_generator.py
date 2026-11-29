@@ -32,6 +32,7 @@ from pydantic import BaseModel, Field
 from forgeai.core.models import EvalCase, Requirements
 from forgeai.ingest.loaders import LoadedDocument
 from forgeai.llm.base import LLMClient, Message, StageFailure
+from forgeai.llm.budget import BudgetExhausted
 from forgeai.llm.structured import structured_call
 from forgeai.llm.tracing import traced_complete, traced_embed
 from forgeai.settings import Settings
@@ -449,6 +450,8 @@ async def _check_chunk_supports_answer(
             data: dict[str, object] = json.loads(m.group(0))
             supports_answer = data.get("supports_answer")
             return supports_answer if isinstance(supports_answer, bool) else None
+    except BudgetExhausted:
+        raise
     except Exception as exc:  # noqa: BLE001
         log.warning("OOS support check LLM error (non-fatal): %s", exc)
     return None
@@ -494,6 +497,8 @@ async def _check_quote_necessity(
                     return False, "necessity_check_unparseable"
             else:
                 return False, "necessity_check_unparseable"
+        except BudgetExhausted:
+            raise
         except Exception as exc:  # noqa: BLE001
             log.warning("Necessity check LLM error (non-fatal): %s", exc)
             return False, "necessity_check_unavailable"

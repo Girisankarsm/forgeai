@@ -22,6 +22,7 @@ import structlog
 from pydantic import BaseModel, ValidationError
 
 from forgeai.llm.base import LLMClient, LLMResponse, Message, StageFailure
+from forgeai.llm.budget import BudgetExhausted
 from forgeai.llm.tracing import prompt_hash, write_llm_trace
 from forgeai.settings import LLMRole
 
@@ -67,6 +68,8 @@ async def structured_call(
                 timeout=timeout,
                 response_format=schema,
             )
+        except BudgetExhausted:
+            raise
         except asyncio.CancelledError:
             write_llm_trace(
                 run_dir,
@@ -208,6 +211,8 @@ async def structured_call(
         )
         log.info("structured_call.repair_ok", stage=stage)
         return repaired
+    except BudgetExhausted:
+        raise
     except asyncio.CancelledError:
         write_llm_trace(
             run_dir,

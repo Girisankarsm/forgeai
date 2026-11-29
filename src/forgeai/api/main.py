@@ -27,10 +27,11 @@ from sse_starlette.sse import EventSourceResponse
 
 from forgeai.core.models import AgentDefinition, Requirements, RunState
 from forgeai.llm.base import LLMClient, Message
+from forgeai.llm.budget import BudgetExhausted, BudgetedLLMClient
 from forgeai.llm.factory import create_llm_client
 from forgeai.llm.guard import verify_llm_production_guard
 from forgeai.llm.ollama import OllamaClient
-from forgeai.orchestrator.orchestrator import Orchestrator
+from forgeai.orchestrator.orchestrator import Orchestrator, mark_budget_exhausted
 from forgeai.retrieval.hybrid import HybridRetriever
 from forgeai.runner.chat_runner import ChatRunner
 from forgeai.settings import Settings, get_settings, validate_model_families
@@ -419,7 +420,7 @@ async def create_run(
         ),
         encoding="utf-8",
     )
-    run_state = RunState(run_id=run_id)
+    run_state = RunState(run_id=run_id, budget_tokens=selected_budget)
     (run_dir / "run_state.json").write_text(
         run_state.model_dump_json(indent=2),
         encoding="utf-8",
@@ -546,7 +547,7 @@ async def start_intake_interview(
         ),
         encoding="utf-8",
     )
-    run_state = RunState(run_id=run_id).model_dump(mode="json")
+    run_state = RunState(run_id=run_id, budget_tokens=selected_budget).model_dump(mode="json")
     run_state["status"] = "paused"
     run_state["stage"] = "intake_waiting"
     run_state["current_stage"] = "intake_waiting"
@@ -554,17 +555,31 @@ async def start_intake_interview(
 
     llm = _create_llm_client(settings)
     verify_llm_production_guard(llm)
+    budgeted_llm = BudgetedLLMClient(llm, selected_budget, run_dir)
     try:
         docs_summary = build_docs_summary(docs_dir)
         (run_dir / "intake_docs_summary.txt").write_text(docs_summary, encoding="utf-8")
         questions = await generate_questions(
             brief,
             docs_summary,
-            client=llm,
+            client=budgeted_llm,
             settings=settings,
             run_dir=run_dir,
         )
         write_intake_dialogue(run_dir, questions, {}, "user")
+    except BudgetExhausted:
+        state = RunState.model_validate_json(
+            (run_dir / "run_state.json").read_text(encoding="utf-8")
+        )
+        mark_budget_exhausted(run_dir, state, "intake", budgeted_llm, settings)
+        write_intake_dialogue(run_dir, [], {}, "user")
+        return {
+            "run_id": run_id,
+            "status": "completed_with_warnings",
+            "reason": "budget_exhausted",
+            "questions": [],
+            "duplicate_files_skipped": duplicate_files,
+        }
     finally:
         await _close_llm_client(llm)
 
@@ -641,17 +656,32 @@ async def submit_intake_answers(request: IntakeAnswersRequest) -> dict[str, str]
     )
     llm = _create_llm_client(settings)
     verify_llm_production_guard(llm)
+    budgeted_llm = BudgetedLLMClient(
+        llm,
+        _configured_budget(config, settings),
+        run_dir,
+    )
     try:
+        write_intake_dialogue(run_dir, questions, answers, source)
         await apply_answers(
             brief,
             docs_summary,
             questions,
             answers,
             source,
-            client=llm,
+            client=budgeted_llm,
             settings=settings,
             run_dir=run_dir,
         )
+    except BudgetExhausted:
+        state = RunState.model_validate(state_data)
+        mark_budget_exhausted(run_dir, state, "intake", budgeted_llm, settings)
+        return {
+            "run_id": run_id,
+            "status": "completed_with_warnings",
+            "message": "Run stopped because its token budget was exhausted during intake.",
+            "stream_url": f"/api/runs/{run_id}/events",
+        }
     finally:
         await _close_llm_client(llm)
 
@@ -899,6 +929,13 @@ async def get_run(run_id: str) -> dict[str, Any]:
         "hasAgent": has_agent,
         "approved": approved,
         "budget_tokens": _configured_budget(config, settings),
+        "budget_exhausted": state.get("budget_exhausted") is True,
+        "budget_exhausted_stage": state.get("budget_exhausted_stage"),
+        "completion_reason": state.get("completion_reason"),
+        "tokens_used": (
+            int(state.get("total_prompt_tokens", 0) or 0)
+            + int(state.get("total_completion_tokens", 0) or 0)
+        ),
         "max_rounds": config.get("max_rounds", settings.max_optimizer_iterations),
         "review_requirements": config.get("review_requirements", False) is True,
         "auto_mode": config.get("auto_mode", False) is True,

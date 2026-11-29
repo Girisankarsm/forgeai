@@ -26,6 +26,7 @@ from forgeai.core.models import (
     GroundabilitySummary,
     Requirements,
     RunState,
+    Scorecard,
     StageState,
     StageStatus,
 )
@@ -35,6 +36,7 @@ from forgeai.ingest.chunking import chunk_documents
 from forgeai.ingest.loaders import load_directory
 from forgeai.judge.types import JudgeCaseInput, JudgeCitation
 from forgeai.llm.base import LLMClient
+from forgeai.llm.budget import BudgetExhausted, BudgetedLLMClient
 from forgeai.optimizer.loop import run_optimizer
 from forgeai.orchestrator.reporter import generate_markdown_report
 from forgeai.retrieval.hybrid import HybridRetriever
@@ -50,6 +52,111 @@ from forgeai.stages.intake import (
 )
 
 log = logging.getLogger(__name__)
+
+
+def mark_budget_exhausted(
+    run_dir: Path,
+    state: RunState,
+    stage_name: str,
+    budget_client: BudgetedLLMClient,
+    settings: Settings,
+) -> None:
+    """Persist a graceful budget stop and report the stage that could not continue."""
+    for stage in PIPELINE_STAGES:
+        if not any(item.name == stage.name for item in state.stages):
+            state.stages.append(StageState(name=stage.name))
+
+    stopped_index = next(
+        (index for index, stage in enumerate(PIPELINE_STAGES) if stage.name == stage_name),
+        len(PIPELINE_STAGES),
+    )
+    reason = (
+        f"Token budget exhausted during stage '{stage_name}' "
+        f"({budget_client.tokens_used} / {budget_client.budget_tokens} tokens)."
+    )
+    for index, stage in enumerate(PIPELINE_STAGES):
+        stage_state = next(item for item in state.stages if item.name == stage.name)
+        if index == stopped_index:
+            stage_state.status = StageStatus.DEGRADED
+            stage_state.degradation_reason = reason
+        elif index > stopped_index and stage_state.status in (
+            StageStatus.PENDING,
+            StageStatus.RUNNING,
+        ):
+            stage_state.status = StageStatus.SKIPPED
+
+    state.budget_tokens = budget_client.budget_tokens
+    state.budget_exhausted = True
+    state.budget_exhausted_stage = stage_name
+    state.completion_reason = "budget_exhausted"
+    state.total_prompt_tokens = budget_client.prompt_tokens
+    state.total_completion_tokens = budget_client.completion_tokens
+    state.warn = True
+    state.blocked = False
+    state.cancelled = False
+    state.interrupted = False
+    state.paused_at_checkpoint = False
+    state.failed_stage = None
+    state.failed_reason_code = None
+    state.failed_reason = None
+    state.status = "completed_with_warnings"
+    (run_dir / "run_state.json").write_text(state.model_dump_json(indent=2), encoding="utf-8")
+
+    agent_name = "Incomplete run"
+    for filename in ("agent_final.json", "agent_v0.json"):
+        agent_path = run_dir / filename
+        if not agent_path.is_file():
+            continue
+        try:
+            agent_data = json.loads(agent_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            log.warning("Could not read agent name while reporting budget stop: %s", agent_path)
+            break
+        if isinstance(agent_data, dict) and isinstance(agent_data.get("name"), str):
+            agent_name = agent_data["name"]
+            break
+
+    scorecard = None
+    scorecard_path = run_dir / "scorecard.json"
+    if scorecard_path.is_file():
+        try:
+            scorecard = Scorecard.model_validate_json(scorecard_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            log.warning("Could not read scorecard while reporting budget stop.")
+    judge_data = None
+    for filename in ("judge_report.json", "iter_0/judge_report.json"):
+        judge_path = run_dir / filename
+        if not judge_path.is_file():
+            continue
+        try:
+            judge_data = json.loads(judge_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            log.warning("Could not read judge report while reporting budget stop.")
+        break
+    changelog_data = None
+    changelog_path = run_dir / "optimizer_changelog.json"
+    if changelog_path.is_file():
+        try:
+            parsed_changelog = json.loads(changelog_path.read_text(encoding="utf-8"))
+            if isinstance(parsed_changelog, list):
+                changelog_data = parsed_changelog
+        except (OSError, json.JSONDecodeError):
+            log.warning("Could not read optimizer changelog while reporting budget stop.")
+
+    generate_markdown_report(
+        run_dir=run_dir,
+        agent_name=agent_name,
+        scorecard=scorecard,
+        judge_data=judge_data,
+        changelog_data=changelog_data,
+        builder_model=settings.role_config("builder").model,
+        judge_model=settings.role_config("judge").model,
+        budget_exhaustion={
+            "stage": stage_name,
+            "tokens_used": budget_client.tokens_used,
+            "budget_tokens": budget_client.budget_tokens,
+        },
+    )
 
 
 def _prompt_intake_questions(questions: list[IntakeQuestion]) -> dict[str, str]:
@@ -110,7 +217,11 @@ class Orchestrator:
         auto_intake: bool = True,
     ) -> None:
         self.run_dir = run_dir
-        self.llm = llm
+        self.llm = BudgetedLLMClient(
+            llm,
+            budget_tokens=settings.default_token_budget,
+            run_dir=run_dir,
+        )
         self.settings = settings
         self.resume = resume
         self.review_requirements = review_requirements
@@ -245,6 +356,11 @@ class Orchestrator:
     async def run(self) -> AsyncIterator[PipelineEvent]:
         self.run_dir.mkdir(parents=True, exist_ok=True)
         state = self._load_state()
+        state.budget_tokens = self.llm.budget_tokens
+        state.total_prompt_tokens = self.llm.prompt_tokens
+        state.total_completion_tokens = self.llm.completion_tokens
+        if self.llm.tokens_used >= self.llm.budget_tokens:
+            state.budget_exhausted = True
         run_started_at = time.monotonic()
         if state.status == "queued":
             state.status = "running"
@@ -267,6 +383,31 @@ class Orchestrator:
                 self._append_trace(skipped.event, skipped.data, timestamp=skipped.timestamp)
                 yield skipped
                 continue
+
+            if self.llm.tokens_used >= self.llm.budget_tokens:
+                budget_error = BudgetExhausted(
+                    self.llm.tokens_used,
+                    self.llm.budget_tokens,
+                )
+                mark_budget_exhausted(
+                    self.run_dir,
+                    state,
+                    stage_name,
+                    self.llm,
+                    self.settings,
+                )
+                reached = PipelineEvent(
+                    "budget_reached",
+                    {
+                        "reason_code": "budget_exhausted",
+                        "stage": stage_name,
+                        "tokens_used": budget_error.tokens_used,
+                        "budget_tokens": budget_error.budget_tokens,
+                    },
+                )
+                self._append_trace(reached.event, reached.data, timestamp=reached.timestamp)
+                yield reached
+                break
 
             # If input changed, invalidate this stage and all downstream stages
             if ss.input_hash and ss.input_hash != current_hash:
@@ -330,6 +471,8 @@ class Orchestrator:
 
                 if ss.status != StageStatus.DEGRADED:
                     ss.status = StageStatus.DONE
+                state.total_prompt_tokens = self.llm.prompt_tokens
+                state.total_completion_tokens = self.llm.completion_tokens
                 self._save_state(state)
                 completed = PipelineEvent(
                     "stage_done",
@@ -365,6 +508,27 @@ class Orchestrator:
                     timestamp=interrupted.timestamp,
                 )
                 raise
+
+            except BudgetExhausted as exc:
+                mark_budget_exhausted(
+                    self.run_dir,
+                    state,
+                    stage_name,
+                    self.llm,
+                    self.settings,
+                )
+                reached = PipelineEvent(
+                    "budget_reached",
+                    {
+                        "reason_code": "budget_exhausted",
+                        "stage": stage_name,
+                        "tokens_used": exc.tokens_used,
+                        "budget_tokens": exc.budget_tokens,
+                    },
+                )
+                self._append_trace(reached.event, reached.data, timestamp=reached.timestamp)
+                yield reached
+                break
 
             except TimeoutError as exc:
                 if not timeout_context.expired():
@@ -438,6 +602,11 @@ class Orchestrator:
                 "failed_stage": state.failed_stage,
                 "failed_reason_code": state.failed_reason_code,
                 "failed_reason": state.failed_reason,
+                "completion_reason": state.completion_reason,
+                "budget_exhausted": state.budget_exhausted,
+                "budget_exhausted_stage": state.budget_exhausted_stage,
+                "tokens_used": state.total_prompt_tokens + state.total_completion_tokens,
+                "budget_tokens": state.budget_tokens,
             },
         )
         self._append_trace(finished.event, finished.data, timestamp=finished.timestamp)
@@ -869,6 +1038,7 @@ class Orchestrator:
                     self.profile.optimizer_rounds,
                     self.settings.max_optimizer_iterations,
                 ),
+                improvement_threshold=self.settings.improvement_threshold,
                 judge_positions=self.profile.judge_positions,
                 skip_deterministic_refusals=self.profile.skip_deterministic_refusals,
             )
