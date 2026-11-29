@@ -39,4 +39,6 @@ Return JSON adhering to AgentDefinition schema:
 - `hybrid_alpha`: float (0.0 - 1.0)
 - `min_score`: float (0.0 - 1.0)
 - `proposed_tools`: list of objects with `name`, `justification`, `requirement_ref`
-- `refusal_policy`: clear textual rule for when and how the agent refuses
+
+The platform supplies a structured refusal policy. Do not generate free-text
+refusal-policy content.

@@ -35,9 +35,7 @@ def _settings_with_models(
     }
     if builder_model is not None:
         updates["chat_model"] = None
-    return settings.model_copy(
-        update=updates
-    )
+    return settings.model_copy(update=updates)
 
 
 def _trace_call_count(trace_path: Path) -> int:
@@ -109,9 +107,7 @@ def _estimated_work(profile: EvaluationProfile, settings: Settings) -> tuple[int
     builder_calls = 20 + 54
     chat_calls = profile.score_case_count * (1 + profile.optimizer_rounds)
     judge_calls = (
-        profile.score_case_count
-        * (1 + profile.optimizer_rounds)
-        * profile.judge_positions
+        profile.score_case_count * (1 + profile.optimizer_rounds) * profile.judge_positions
     )
     embed_calls = profile.score_case_count * 2 + 30
     calls = builder_calls + chat_calls + judge_calls + embed_calls
@@ -569,6 +565,12 @@ def eval(
             question = raw_case.get("question")
             if not isinstance(question, str) or not question.strip():
                 raise ValueError(f"Eval case {case_id} has no question.")
+            raw_expected_tools = raw_case.get("expected_tool_calls", [])
+            if not isinstance(raw_expected_tools, list):
+                raise ValueError(f"Eval case {case_id} has invalid expected tool calls.")
+            expected_tool_calls = [tool for tool in raw_expected_tools if isinstance(tool, str)]
+            if len(expected_tool_calls) != len(raw_expected_tools):
+                raise ValueError(f"Eval case {case_id} has invalid expected tool calls.")
             retrieved = await retriever.retrieve(
                 question,
                 client=llm,
@@ -607,8 +609,13 @@ def eval(
                         or raw_case.get("out_of_scope")
                     ),
                     is_adversarial=bool(raw_case.get("is_adversarial")),
-                    expected_tool_calls=raw_case.get("expected_tool_calls", []),
+                    expected_tool_calls=expected_tool_calls,
                     actual_tool_calls=response.contract.tool_calls_made,
+                    supported_topics=[
+                        topic.topic
+                        for topic in agent.groundability_summary.topics
+                        if str(topic.status).upper() != "UNSUPPORTED"
+                    ],
                 )
             )
 
@@ -644,7 +651,8 @@ def eval(
         summary = report_data["summary"]
         scorecard = Scorecard(
             run_id=run_id,
-            final_score=summary["mean_score"],
+            final_score=summary["pass_rate"],
+            final_mean_score=summary["mean_score"],
             ci_seed=42,
             iterations=[
                 IterationScore(
@@ -652,7 +660,7 @@ def eval(
                     score_mean=summary["mean_score"],
                     score_ci_low=summary["pass_rate_ci_low"],
                     score_ci_high=summary["pass_rate_ci_high"],
-                    n_cases=summary["n"],
+                    n_cases=summary["n_cases"],
                     n_passed=summary["passed"],
                     pass_rate=summary["pass_rate"],
                     n_failing=summary["failed"],
@@ -665,8 +673,8 @@ def eval(
             scorecard.model_dump_json(indent=2), encoding="utf-8"
         )
         typer.echo(
-            f"Evaluated {len(outputs)} cases; mean score "
-            f"{summary['mean_score']:.4f}, pass rate {summary['pass_rate']:.4f}, "
+            f"Evaluated {len(outputs)} cases; pass rate "
+            f"{summary['pass_rate']:.4f}, mean case score {summary['mean_score']:.4f}, "
             f"judge unavailable {summary['judge_unavailable_count']}, "
             f"rubric skipped {summary['rubric_skipped_count']}."
         )

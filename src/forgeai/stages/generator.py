@@ -15,6 +15,7 @@ from forgeai.core.models import (
     AgentDefinition,
     ChunkingConfig,
     GroundabilitySummary,
+    RefusalPolicy,
     Requirements,
     RetrievalConfig,
     ToolRef,
@@ -41,7 +42,6 @@ class AgentGeneratorLLMOutput(BaseModel):
     hybrid_alpha: float = Field(default=0.5, ge=0.0, le=1.0)
     min_score: float = Field(default=0.0, ge=0.0, le=1.0)
     proposed_tools: list[ToolRef]
-    refusal_policy: str
 
 
 @dataclass
@@ -272,7 +272,7 @@ class AgentGeneratorStage:
             ),
             tools=accepted_tools,
             output_contract_schema=DEFAULT_OUTPUT_CONTRACT,
-            refusal_policy=parsed.refusal_policy,
+            refusal_policy=RefusalPolicy(),
             generation_rationale=generation_rationale,
             groundability_summary=input.groundability,
         )

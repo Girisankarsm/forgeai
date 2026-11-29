@@ -1,0 +1,24 @@
+{
+  "scope": "HR policy assistant for employee leave, expenses, and conduct",
+  "audience": "employees",
+  "tone": "formal",
+  "must_answer_topics": [
+    "conflicts of interest",
+    "harassment and discrimination",
+    "social media usage"
+  ],
+  "must_refuse_topics": [
+    "relocation allowance",
+    "legal advice on dismissals"
+  ],
+  "assumptions": [
+    "Assumption for 'What is the expected user interaction flow for submitting claims?': The system will guide users through a step-by-step process",
+    "Assumption for 'How will the system handle conflicts of interest, particularly in cases where employees are unsure about what constitutes a conflict?': The system will provide a clear definition and examples",
+    "Assumption for 'Are there any specific requirements for the system to provide legal advice on dismissals or other HR-related matters?': The system will provide general guidance and point users to relevant resources",
+    "Assumption for 'How will the system ensure that employees are aware of and comply with the Code of Conduct, particularly in regards to social media usage?': The system will provide regular reminders and updates",
+    "Assumption for 'Are there any plans to integrate the system with existing HR software or platforms?': The system will be a standalone solution"
+  ],
+  "open_risks": [
+    "Unsupported requested topics: relocation allowance, legal advice on dismissals"
+  ]
+}

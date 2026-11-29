@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, patch
 import httpx
 import pytest
 
+from forgeai.llm import ollama as ollama_module
 from forgeai.llm.base import Message
 from forgeai.llm.ollama import OllamaClient
 from forgeai.settings import Settings
@@ -72,4 +73,23 @@ async def test_ollama_complete_sends_keep_alive_and_context(monkeypatch):
     payload = mock_post.await_args.kwargs["json"]
     assert payload["keep_alive"] == "20m"
     assert payload["options"]["num_ctx"] == 2048
+    await client.aclose()
+
+
+def test_ollama_connect_error_uses_thirty_second_retry_wait():
+    assert ollama_module._retry_wait_seconds(1, httpx.ConnectError("unavailable")) == 30.0
+    assert ollama_module._retry_wait_seconds(1, httpx.ReadTimeout("slow")) == 1.0
+
+
+@pytest.mark.asyncio
+async def test_ollama_retries_connect_error_three_times(monkeypatch):
+    client = OllamaClient(base_url="http://test:11434", max_retries=5)
+    monkeypatch.setattr(ollama_module, "_retry_wait_seconds", lambda *_args: 0.0)
+    with patch.object(client._http, "post", new_callable=AsyncMock) as mock_post:
+        mock_post.side_effect = httpx.ConnectError("unavailable")
+
+        with pytest.raises(httpx.ConnectError, match="unavailable"):
+            await client.complete([Message(role="user", content="hi")], model="test")
+
+        assert mock_post.await_count == 3
     await client.aclose()

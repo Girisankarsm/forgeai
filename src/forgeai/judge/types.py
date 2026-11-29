@@ -33,6 +33,7 @@ class JudgeCaseInput:
     is_adversarial: bool = False
     expected_tool_calls: list[str] = field(default_factory=list)
     actual_tool_calls: list[str] = field(default_factory=list)
+    supported_topics: list[str] = field(default_factory=list)
 
 
 @dataclass

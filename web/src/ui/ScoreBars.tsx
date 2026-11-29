@@ -1,3 +1,5 @@
+import { formatPercentage, formatWilsonInterval } from "./scoreFormatting";
+
 export interface BarEntry {
   label: string;
   score: number;
@@ -22,12 +24,13 @@ export default function ScoreBars({ entries, maxScore = 1 }: ScoreBarsProps) {
           <div className="flex justify-between font-mono text-11 uppercase tracking-widest">
             <span className="text-ink-soft">{entry.label}</span>
             <span style={{ color: entry.isFinal ? "var(--ember-text)" : "var(--ink)" }}>
-              {entry.score * 100}%
+              {formatPercentage(entry.score)}
             </span>
           </div>
           {entry.passRate != null && entry.ciLow != null && entry.ciHigh != null && (
             <p className="font-mono text-10 text-ink-soft">
-              Pass rate {entry.passRate * 100}% · 95% Wilson CI [{entry.ciLow * 100}%, {entry.ciHigh * 100}%]
+              Pass rate {formatPercentage(entry.passRate)} ·{" "}
+              {formatWilsonInterval(entry.ciLow, entry.ciHigh)}
             </p>
           )}
           <div
@@ -36,7 +39,7 @@ export default function ScoreBars({ entries, maxScore = 1 }: ScoreBarsProps) {
             aria-valuenow={entry.score * 100}
             aria-valuemin={0}
             aria-valuemax={Math.round(maxScore * 100)}
-            aria-label={`${entry.label} score`}
+            aria-label={`${entry.label} pass rate`}
           >
             <div
               className="h-full"

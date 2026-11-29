@@ -37,17 +37,11 @@ _TOOL_KEYWORDS: dict[str, list[str]] = {
         "unit price",
         "unit prices",
         "freight",
-        "price",
-        "prices",
-        "pricing",
         "total",
         "totals",
-        "cost",
-        "costs",
         "sum",
         "discount",
         "tax",
-        "quote",
         "subtotal",
         "margin",
         "formula",
@@ -63,6 +57,9 @@ _TOOL_KEYWORDS: dict[str, list[str]] = {
         "inventory",
         "availability",
         "spreadsheet",
+        "price",
+        "prices",
+        "pricing",
         "part number",
         "parts",
         "part",
@@ -123,9 +120,10 @@ _DISQUALIFIERS: dict[str, list[str]] = {
 
 
 def _matches_keywords(text: str, keywords: list[str]) -> bool:
-    text_lower = text.lower()
+    text_lower = re.sub(r"[^a-z0-9]+", " ", text.casefold())
     for kw in keywords:
-        pattern = rf"\b{re.escape(kw)}\b"
+        normalized_keyword = re.sub(r"[^a-z0-9]+", " ", kw.casefold()).strip()
+        pattern = rf"\b{re.escape(normalized_keyword)}\b"
         if re.search(pattern, text_lower):
             return True
     return False
@@ -158,6 +156,9 @@ def infer_required_tool_names(
             "minimum order",
             "minimum orders",
             "supplier records",
+            "price",
+            "prices",
+            "pricing",
         ],
     ):
         required.append("csv_lookup")
@@ -232,8 +233,6 @@ def validate_tool_selection(
         ]
     )
 
-    has_csv_docs = bool(documents and any(d.doc_type == "csv" for d in documents))
-
     for tool_ref in proposed_tools:
         # 1. Must exist in registry
         tool_obj = registry.get(tool_ref.name)
@@ -270,10 +269,6 @@ def validate_tool_selection(
 
         is_justified = False
         if keywords and _matches_keywords(req_text, keywords):
-            is_justified = True
-
-        # CSV lookup can also be justified if CSV documents actually exist
-        if name == "csv_lookup" and has_csv_docs:
             is_justified = True
 
         if not is_justified:

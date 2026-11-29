@@ -100,20 +100,24 @@ def generate_patches(
 
     # --- WRONG_REFUSAL ---
     if counts[FailureCategory.WRONG_REFUSAL] > 0:
-        patches.append(
-            PatchOperation(
-                op="tighten_refusal_policy",
-                path="refusal_policy",
-                value=_read_rule("optimizer_rule_wrong_refusal.md").replace(
-                    "{{ refusal_policy }}", agent.refusal_policy
-                ),
-                targets_failure_ids=failures_by_category[FailureCategory.WRONG_REFUSAL],
-                rationale=(
-                    f"Tighten refusal policy to fix {counts[FailureCategory.WRONG_REFUSAL]} "
-                    "wrong-refusal / missed-refusal failure(s)."
-                ),
+        refusal_rule = _read_rule("optimizer_rule_wrong_refusal.md")
+        instructions = list(agent.refusal_policy.additional_instructions)
+        if refusal_rule not in instructions:
+            policy = agent.refusal_policy.model_copy(
+                update={"additional_instructions": [*instructions, refusal_rule]}
             )
-        )
+            patches.append(
+                PatchOperation(
+                    op="tighten_refusal_policy",
+                    path="refusal_policy",
+                    value=policy.model_dump(mode="json"),
+                    targets_failure_ids=failures_by_category[FailureCategory.WRONG_REFUSAL],
+                    rationale=(
+                        f"Tighten refusal policy to fix {counts[FailureCategory.WRONG_REFUSAL]} "
+                        "wrong-refusal / missed-refusal failure(s)."
+                    ),
+                )
+            )
 
     # --- TOOL_ERROR ---
     if counts[FailureCategory.TOOL_ERROR] > 0:

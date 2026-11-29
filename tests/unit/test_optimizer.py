@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 
 import pytest
@@ -10,6 +11,7 @@ from forgeai.core.models import (
     AgentDefinition,
     FailureCategory,
     PatchOperation,
+    RefusalPolicy,
 )
 from forgeai.judge.types import JudgeCaseInput, JudgeCaseOutput
 from forgeai.llm.fake import FakeLLMClient
@@ -27,7 +29,7 @@ def _agent(**kwargs) -> AgentDefinition:
     defaults = dict(
         name="test-agent",
         system_prompt="You are a helpful assistant.",
-        refusal_policy="Refuse off-topic queries.",
+        refusal_policy=RefusalPolicy(),
     )
     defaults.update(kwargs)
     return AgentDefinition(**defaults)
@@ -199,11 +201,16 @@ class TestApplicator:
 
     def test_tighten_refusal_policy(self):
         agent = _agent()
+        policy = agent.refusal_policy.model_copy(
+            update={"additional_instructions": ["Never answer off-topic."]}
+        )
         patch = PatchOperation(
-            op="tighten_refusal_policy", path="refusal_policy", value="Never answer off-topic."
+            op="tighten_refusal_policy",
+            path="refusal_policy",
+            value=policy.model_dump(mode="json"),
         )
         new = apply_patches(agent, [patch])
-        assert new.refusal_policy == "Never answer off-topic."
+        assert new.refusal_policy.additional_instructions == ["Never answer off-topic."]
 
     def test_iteration_incremented(self):
         agent = _agent()
@@ -269,6 +276,11 @@ async def test_optimizer_logs_score_delta_and_keeps_improving_targeted_patch(tmp
     assert entry.failure_ids_addressed == ["c1"]
     assert entry.patches
     assert best.iteration == 1
+    scorecard = json.loads((tmp_path / "scorecard.json").read_text())
+    assert scorecard["final_score"] == 1.0
+    assert scorecard["final_mean_score"] == pytest.approx(1.0)
+    assert scorecard["iterations"][0]["per_category"] == {"hallucination": 1}
+    assert scorecard["iterations"][-1]["score_ci_low"] < scorecard["iterations"][-1]["pass_rate"]
     assert (tmp_path / "optimizer_changelog.json").exists()
     assert (tmp_path / "agent_v1.json").exists()
     assert (tmp_path / "agent_final.json").exists()
@@ -279,37 +291,123 @@ async def test_optimizer_rolls_back_candidate_when_score_regresses(tmp_path):
     import json
 
     original_agent = _agent()
-    case = JudgeCaseInput(
+    passing_case = JudgeCaseInput(
+        case_id="passing-case",
+        question="What is leave entitlement?",
+        expected_answer="Employees receive 24 working days of annual leave.",
+        actual_answer="Employees receive 24 working days of annual leave.",
+        citation_indices=[],
+    )
+    failing_case = JudgeCaseInput(
         case_id="c1",
         question="What is leave entitlement?",
         expected_answer="Employees receive 24 working days of annual leave.",
         actual_answer="I do not know.",
         citation_indices=[],
     )
-    citations = {"c1": []}
+    citations = {"passing-case": [], "c1": []}
 
     async def evaluate(candidate):
-        worsened = replace(case, citation_indices=[99])
-        return [worsened], {"c1": []}
+        worsened = replace(passing_case, actual_answer="I do not know.")
+        return [worsened, failing_case], citations
 
     best, changelog = await run_optimizer(
         agent=original_agent,
-        cases=[case],
+        cases=[passing_case, failing_case],
         citations_per_case=citations,
         llm=FakeLLMClient(),
         output_dir=tmp_path,
         use_llm_rubric=False,
+        max_iterations=1,
         agent_evaluator=evaluate,
     )
 
     assert len(changelog) == 1
     assert not changelog[0].kept
     assert changelog[0].score_after < changelog[0].score_before
-    assert "restored" in changelog[0].rollback_reason.lower()
+    assert changelog[0].rollback_reason == "no measured improvement"
     assert best.iteration == 0
     assert best.model_dump() == original_agent.model_dump()
     final_definition = json.loads((tmp_path / "agent_final.json").read_text())
     assert final_definition["iteration"] == 0
     assert final_definition == json.loads(original_agent.model_dump_json())
     report = json.loads((tmp_path / "judge_report.json").read_text())
-    assert report["cases"][0]["case_id"] == "c1"
+    assert {case["case_id"] for case in report["cases"]} == {"passing-case", "c1"}
+
+
+@pytest.mark.asyncio
+async def test_optimizer_retries_a_different_patch_after_no_improvement(tmp_path):
+    case = JudgeCaseInput(
+        case_id="hallucination",
+        question="What is leave entitlement?",
+        expected_answer="Employees receive 24 working days of annual leave.",
+        actual_answer="I do not know.",
+        citation_indices=[],
+    )
+    citations = {case.case_id: []}
+    evaluated_prompts: list[str] = []
+
+    async def evaluate(candidate):
+        evaluated_prompts.append(candidate.system_prompt)
+        if candidate.chunking.size < _agent().chunking.size:
+            return [
+                replace(
+                    case,
+                    actual_answer="Employees receive 24 working days of annual leave.",
+                )
+            ], citations
+        return [case], citations
+
+    best, changelog = await run_optimizer(
+        agent=_agent(),
+        cases=[case],
+        citations_per_case=citations,
+        llm=FakeLLMClient(),
+        output_dir=tmp_path,
+        use_llm_rubric=False,
+        max_iterations=3,
+        agent_evaluator=evaluate,
+    )
+
+    assert len(changelog) == 2
+    assert not changelog[0].kept
+    assert changelog[0].rollback_reason == "no measured improvement"
+    assert changelog[0].iteration_warning == (
+        "iteration was not re-evaluated or patch had no effect"
+    )
+    assert changelog[0].patches[0].op == "add_prompt_rule"
+    assert changelog[1].kept
+    assert changelog[1].patches[0].op == "set_chunk_size"
+    assert changelog[1].score_after > changelog[1].score_before
+    assert best.chunking.size < _agent().chunking.size
+    assert len(evaluated_prompts) == 2
+
+
+@pytest.mark.asyncio
+async def test_optimizer_logs_failure_when_no_patch_is_available(tmp_path):
+    agent = _agent()
+    data = agent.model_dump()
+    data["retrieval"]["top_k"] = 20
+    agent = AgentDefinition(**data)
+    case = JudgeCaseInput(
+        case_id="retrieval",
+        question="What is leave entitlement?",
+        expected_answer="Employees receive 24 working days of annual leave.",
+        actual_answer="Employees receive 24 working days of annual leave.",
+        citation_indices=[9],
+    )
+
+    _, changelog = await run_optimizer(
+        agent=agent,
+        cases=[case],
+        citations_per_case={case.case_id: []},
+        llm=FakeLLMClient(),
+        output_dir=tmp_path,
+        use_llm_rubric=False,
+        max_iterations=1,
+    )
+
+    assert len(changelog) == 1
+    assert changelog[0].failure_ids_skipped == {
+        "retrieval": "no new patch was available for failure category retrieval_miss"
+    }

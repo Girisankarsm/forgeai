@@ -12,9 +12,8 @@ import structlog
 from pydantic import BaseModel
 from tenacity import (
     AsyncRetrying,
+    RetryCallState,
     retry_if_exception_type,
-    stop_after_attempt,
-    wait_exponential,
 )
 
 from forgeai.llm.base import LLMClient, LLMResponse, Message
@@ -32,6 +31,12 @@ def _nanoseconds_to_milliseconds(duration: Any) -> float | None:
     if isinstance(duration, bool) or not isinstance(duration, (int, float)) or duration < 0:
         return None
     return float(duration) / 1_000_000
+
+
+def _retry_wait_seconds(attempt_number: int, error: BaseException | None) -> float:
+    if isinstance(error, httpx.ConnectError):
+        return 30.0
+    return min(10.0, float(2 ** (attempt_number - 1)))
 
 
 class OllamaClient(LLMClient):
@@ -55,6 +60,33 @@ class OllamaClient(LLMClient):
             base_url=self._base_url,
             timeout=self._default_timeout,
         )
+
+    async def _post_with_retry(
+        self, path: str, payload: dict[str, Any], timeout: float
+    ) -> tuple[httpx.Response, int]:
+        attempt_count = 0
+
+        def wait_for_retry(retry_state: RetryCallState) -> float:
+            error = retry_state.outcome.exception() if retry_state.outcome is not None else None
+            return _retry_wait_seconds(retry_state.attempt_number, error)
+
+        def stop_after_retry_limit(retry_state: RetryCallState) -> bool:
+            error = retry_state.outcome.exception() if retry_state.outcome is not None else None
+            attempt_limit = 3 if isinstance(error, httpx.ConnectError) else self._max_retries + 1
+            return retry_state.attempt_number >= attempt_limit
+
+        async for attempt in AsyncRetrying(
+            retry=retry_if_exception_type((httpx.TimeoutException, httpx.NetworkError)),
+            stop=stop_after_retry_limit,
+            wait=wait_for_retry,
+            reraise=True,
+        ):
+            with attempt:
+                attempt_count = attempt.retry_state.attempt_number
+                response = await self._http.post(path, json=payload, timeout=timeout)
+                response.raise_for_status()
+
+        return response, attempt_count
 
     async def complete(
         self,
@@ -82,21 +114,9 @@ class OllamaClient(LLMClient):
             payload["format"] = _schema_for(response_format)
 
         t0 = time.perf_counter()
-        attempt_count = 0
-        async for attempt in AsyncRetrying(
-            retry=retry_if_exception_type((httpx.TimeoutException, httpx.NetworkError)),
-            stop=stop_after_attempt(self._max_retries + 1),
-            wait=wait_exponential(multiplier=1, min=1, max=10),
-            reraise=True,
-        ):
-            with attempt:
-                attempt_count = attempt.retry_state.attempt_number
-                resp = await self._http.post(
-                    "/api/chat",
-                    json=payload,
-                    timeout=timeout or self._default_timeout,
-                )
-                resp.raise_for_status()
+        resp, attempt_count = await self._post_with_retry(
+            "/api/chat", payload, timeout or self._default_timeout
+        )
 
         latency_ms = (time.perf_counter() - t0) * 1000
         data = resp.json()
@@ -148,16 +168,15 @@ class OllamaClient(LLMClient):
     ) -> list[list[float]]:
         embeddings: list[list[float]] = []
         for text in texts:
-            resp = await self._http.post(
+            resp, _ = await self._post_with_retry(
                 "/api/embeddings",
-                json={
+                {
                     "model": model,
                     "prompt": text,
                     "keep_alive": self._keep_alive,
                 },
-                timeout=timeout,
+                timeout,
             )
-            resp.raise_for_status()
             embeddings.append(resp.json()["embedding"])
         return embeddings
 

@@ -17,6 +17,11 @@ from forgeai.core.models import (
     Requirements,
     TopicCoverage,
 )
+from forgeai.core.topic_filter import (
+    filter_document_topics,
+    filter_requirement_topics,
+    is_meta_topic,
+)
 from forgeai.llm.base import Message, StageFailure
 from forgeai.llm.structured import structured_call
 from forgeai.settings import Settings
@@ -48,7 +53,8 @@ class GroundabilityOutput:
 def _apply_unsupported_topics(
     requirements: Requirements, unsupported_topics: list[str]
 ) -> Requirements:
-    unsupported = list(dict.fromkeys(unsupported_topics))
+    requirements = filter_requirement_topics(requirements)
+    unsupported = filter_document_topics(unsupported_topics)
     new_must_answer = [
         topic for topic in requirements.must_answer_topics if topic not in unsupported
     ]
@@ -86,28 +92,37 @@ class GroundabilityGuardStage:
         client: LLMClient,
         settings: Settings,
     ) -> GroundabilityOutput:
+        requirements = filter_requirement_topics(input.requirements)
+
         # Check cache
         cache_file = run_dir / "groundability.json"
         if cache_file.exists():
             try:
                 data = json.loads(cache_file.read_text())
-                summary = GroundabilitySummary.model_validate(data)
+                cached_summary = GroundabilitySummary.model_validate(data)
+                cached_topics = [
+                    topic for topic in cached_summary.topics if not is_meta_topic(topic.topic)
+                ]
                 unsupported = [
                     topic.topic
-                    for topic in summary.topics
+                    for topic in cached_topics
                     if topic.status == CoverageStatus.UNSUPPORTED
                 ]
+                n_unsupported = len(unsupported)
+                summary = GroundabilitySummary(
+                    topics=cached_topics,
+                    blocked=bool(cached_topics) and n_unsupported == len(cached_topics),
+                    warn=n_unsupported > 0,
+                )
                 return GroundabilityOutput(
                     summary=summary,
-                    updated_requirements=_apply_unsupported_topics(input.requirements, unsupported),
+                    updated_requirements=_apply_unsupported_topics(requirements, unsupported),
                 )
             except (OSError, ValueError, TypeError) as exc:
                 log.warning("Cached groundability data is invalid and will be regenerated: %s", exc)
 
-        topics = list(
-            dict.fromkeys(
-                [*input.requirements.must_answer_topics, *input.requirements.must_refuse_topics]
-            )
+        topics = filter_document_topics(
+            [*requirements.must_answer_topics, *requirements.must_refuse_topics]
         )
         coverages: list[TopicCoverage] = []
         unsupported_topics: list[str] = []
@@ -200,7 +215,7 @@ class GroundabilityGuardStage:
             warn=warn,
         )
 
-        updated_reqs = _apply_unsupported_topics(input.requirements, unsupported_topics)
+        updated_reqs = _apply_unsupported_topics(requirements, unsupported_topics)
 
         # Persist summary
         run_dir.mkdir(parents=True, exist_ok=True)

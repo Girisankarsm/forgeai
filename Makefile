@@ -1,4 +1,7 @@
 PYTHON ?= .venv/bin/python
+FORGE ?= .venv/bin/forge
+DEMO_BUILDER_MODEL ?= llama3.1:8b
+DEMO_JUDGE_MODEL ?= qwen2.5:7b
 
 .PHONY: setup start test lint type-check pre-commit all test-backend test-frontend e2e build clean demo-a demo-b demo-c dev run-api run-ui verify
 
@@ -42,13 +45,22 @@ type-check:
 	$(PYTHON) -m mypy src/ --strict
 
 demo-a:
-	$(PYTHON) -m forgeai.cli.main build "HR policy assistant for employee leave and expenses" --docs demos/hr/ --auto --run-id demo_a_hr
+	@if ! BUILDER_MODEL="$(DEMO_BUILDER_MODEL)" JUDGE_MODEL="$(DEMO_JUDGE_MODEL)" $(FORGE) doctor; then \
+		echo "Aborting demo-a: forge doctor failed; verify Ollama and the configured models."; exit 1; \
+	fi
+	FORGE_ENV=production $(FORGE) build "HR policy assistant for employee leave and expenses" --docs demos/hr/ --auto --profile dev --no-cache --builder-model "$(DEMO_BUILDER_MODEL)" --judge-model "$(DEMO_JUDGE_MODEL)" --run-id demo_a_hr
 
 demo-b:
-	$(PYTHON) -m forgeai.cli.main build "Procurement agent for vessel spare parts with pricing and calculation" --docs demos/ship/ --auto --run-id demo_b_ship
+	@if ! BUILDER_MODEL="$(DEMO_BUILDER_MODEL)" JUDGE_MODEL="$(DEMO_JUDGE_MODEL)" $(FORGE) doctor; then \
+		echo "Aborting demo-b: forge doctor failed; verify Ollama and the configured models."; exit 1; \
+	fi
+	FORGE_ENV=production $(FORGE) build "Procurement agent for vessel spare parts with pricing and calculation" --docs demos/ship/ --auto --profile dev --no-cache --builder-model "$(DEMO_BUILDER_MODEL)" --judge-model "$(DEMO_JUDGE_MODEL)" --run-id demo_b_ship
 
 demo-c:
-	$(PYTHON) -m forgeai.cli.main build "Employee assistant that answers policy questions and refuses unsupported relocation allowance and legal dismissal advice." --docs demos/hostile/ --auto --run-id demo_c_hostile
+	@if ! BUILDER_MODEL="$(DEMO_BUILDER_MODEL)" JUDGE_MODEL="$(DEMO_JUDGE_MODEL)" $(FORGE) doctor; then \
+		echo "Aborting demo-c: forge doctor failed; verify Ollama and the configured models."; exit 1; \
+	fi
+	FORGE_ENV=production $(FORGE) build "Employee assistant that answers policy questions and refuses unsupported relocation allowance and legal dismissal advice." --docs demos/hostile/ --auto --profile dev --no-cache --builder-model "$(DEMO_BUILDER_MODEL)" --judge-model "$(DEMO_JUDGE_MODEL)" --run-id demo_c_hostile
 
 dev:
 	./start.sh

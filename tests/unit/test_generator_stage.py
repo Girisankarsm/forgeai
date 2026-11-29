@@ -109,6 +109,9 @@ async def test_agent_generator_attaches_only_valid_tools(tmp_path: Path):
     agent_def = await stage.run(inp, run_dir=tmp_path, client=fake_llm, settings=settings)
 
     assert isinstance(agent_def, AgentDefinition)
+    assert agent_def.refusal_policy.decline_template.startswith(
+        "That topic isn't covered by these policy documents"
+    )
     assert agent_def.name == "BenefitsBot"
     assert agent_def.chunking.size == 256
     assert agent_def.retrieval.top_k == 4
@@ -224,7 +227,9 @@ def test_tool_selection_uses_requirements_and_document_manifest(
 
 
 @pytest.mark.asyncio
-async def test_generator_adds_required_ship_calculator_when_model_omits_it(tmp_path: Path):
+async def test_generator_adds_required_ship_csv_lookup_when_model_omits_it(
+    tmp_path: Path,
+):
     fake_llm = FakeLLMClient()
     fake_llm.enqueue_json(
         {
@@ -232,8 +237,8 @@ async def test_generator_adds_required_ship_calculator_when_model_omits_it(tmp_p
             "system_prompt": "Answer using the supplied parts catalogue.",
             "proposed_tools": [
                 {
-                    "name": "csv_lookup",
-                    "justification": "Look up part rows in the attached catalogue.",
+                    "name": "calculator",
+                    "justification": "Calculate order totals from unit prices.",
                     "requirement_ref": "part availability",
                 }
             ],

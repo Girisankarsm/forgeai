@@ -1,0 +1,27 @@
+{
+  "profile": "dev",
+  "scored_case_count": 20,
+  "full_eval_case_count": 24,
+  "case_ids": [
+    "case-025",
+    "case-001",
+    "case-002",
+    "case-003",
+    "case-004",
+    "case-005",
+    "case-006",
+    "case-007",
+    "case-008",
+    "case-009",
+    "case-010",
+    "case-011",
+    "case-016",
+    "case-017",
+    "case-018",
+    "case-019",
+    "case-020",
+    "case-024",
+    "case-012",
+    "case-013"
+  ]
+}

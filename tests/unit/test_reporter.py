@@ -1,5 +1,6 @@
 import json
 
+from forgeai.core.metrics import wilson_interval
 from forgeai.core.models import IterationScore, Scorecard
 from forgeai.orchestrator.reporter import generate_markdown_report
 
@@ -95,3 +96,33 @@ def test_suspicious_warning_uses_eval_set_size_not_only_judgeable_cases(tmp_path
     assert "### Evaluation Set Coverage" in report
     assert "**Cases**: 25" in report
     assert "suspiciously perfect: eval set small or easy" not in report
+
+
+def test_report_uses_pass_rate_as_primary_and_recomputes_wilson_from_counts(tmp_path):
+    ci_low, ci_high = wilson_interval(5, 10)
+    scorecard = Scorecard(
+        run_id="report-metrics",
+        final_score=0.5,
+        final_mean_score=0.933102225349176,
+        iterations=[
+            IterationScore(
+                iteration=0,
+                score_mean=0.933102225349176,
+                score_ci_low=0.0,
+                score_ci_high=1.0,
+                n_cases=10,
+                n_passed=5,
+                pass_rate=0.5,
+                n_failing=5,
+                judge_agreement=0.7,
+            )
+        ],
+    )
+
+    report = generate_markdown_report(tmp_path, "Test Agent", scorecard=scorecard)
+
+    assert "**Pass Rate**: **50.0%** (5/10; 95% Wilson CI: " in report
+    assert f"[{ci_low * 100:.1f}%, {ci_high * 100:.1f}%]" in report
+    assert "**Mean Case Score**: **93.3%**" in report
+    assert "93.3102225349176" not in report
+    assert "passed cases divided by judgeable cases" in report

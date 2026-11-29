@@ -1,3 +1,3 @@
 # Optimizer Rule: Wrong Refusal v1.0.0
-{{ refusal_policy }} Additionally: refuse any query that does not map directly to a
-supported topic.
+For unsupported requests, set the refusal flag and use the structured refusal
+template. Do not answer unsupported questions or add citations or tool calls.

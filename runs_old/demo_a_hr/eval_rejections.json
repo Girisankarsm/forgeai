@@ -1,0 +1,343 @@
+{
+  "rejection_counts": {
+    "answerable_question_not_anchored": 3,
+    "duplicate_question_embedding": 9,
+    "duplicate_question": 11,
+    "ambiguous_question_not_anchored": 1
+  },
+  "rejected_candidates": [
+    {
+      "rejection_reason": "answerable_question_not_anchored",
+      "id": "case-001",
+      "case_type": "answerable",
+      "edge_type": "",
+      "question": "Who does this leave policy apply to?",
+      "has_expected_answer": false,
+      "key_fact_count": 0,
+      "source_doc": "leave_policy.md",
+      "source_docs": [
+        "leave_policy.md"
+      ],
+      "supporting_quote": "This policy applies to all full-time shore-based employees of Meridian Marine Services."
+    },
+    {
+      "rejection_reason": "answerable_question_not_anchored",
+      "id": "case-001",
+      "case_type": "answerable",
+      "edge_type": "",
+      "question": "What is the focus of the leave policy?",
+      "has_expected_answer": false,
+      "key_fact_count": 0,
+      "source_doc": "leave_policy.md",
+      "source_docs": [
+        "leave_policy.md"
+      ],
+      "supporting_quote": "agreement, not this policy."
+    },
+    {
+      "rejection_reason": "duplicate_question_embedding",
+      "id": "case-001",
+      "case_type": "answerable",
+      "edge_type": "",
+      "question": "What is the focus of the leave policy?",
+      "has_expected_answer": false,
+      "key_fact_count": 0,
+      "source_doc": "leave_policy.md",
+      "source_docs": [
+        "leave_policy.md"
+      ],
+      "supporting_quote": "agreement, not this policy."
+    },
+    {
+      "rejection_reason": "duplicate_question",
+      "id": "case-001",
+      "case_type": "answerable",
+      "edge_type": "",
+      "question": "How many working days of paid annual leave do full-time shore staff receive per calendar year?",
+      "has_expected_answer": false,
+      "key_fact_count": 0,
+      "source_doc": "leave_policy.md",
+      "source_docs": [
+        "leave_policy.md"
+      ],
+      "supporting_quote": "Full-time shore staff receive 24 working days of paid annual leave per calendar year."
+    },
+    {
+      "rejection_reason": "duplicate_question",
+      "id": "case-001",
+      "case_type": "answerable",
+      "edge_type": "",
+      "question": "How many working days of paid annual leave do full-time shore staff receive per calendar year?",
+      "has_expected_answer": false,
+      "key_fact_count": 0,
+      "source_doc": "leave_policy.md",
+      "source_docs": [
+        "leave_policy.md"
+      ],
+      "supporting_quote": "Full-time shore staff receive 24 working days of paid annual leave per calendar year."
+    },
+    {
+      "rejection_reason": "duplicate_question",
+      "id": "case-001",
+      "case_type": "answerable",
+      "edge_type": "",
+      "question": "How many working days do employees with more than 5 years of service receive?",
+      "has_expected_answer": false,
+      "key_fact_count": 0,
+      "source_doc": "leave_policy.md",
+      "source_docs": [
+        "leave_policy.md"
+      ],
+      "supporting_quote": "Employees with more than 5 years of service receive 27 working days."
+    },
+    {
+      "rejection_reason": "duplicate_question",
+      "id": "case-001",
+      "case_type": "answerable",
+      "edge_type": "",
+      "question": "How many working days do employees with more than 5 years of service receive?",
+      "has_expected_answer": false,
+      "key_fact_count": 0,
+      "source_doc": "leave_policy.md",
+      "source_docs": [
+        "leave_policy.md"
+      ],
+      "supporting_quote": "Employees with more than 5 years of service receive 27 working days."
+    },
+    {
+      "rejection_reason": "duplicate_question",
+      "id": "case-001",
+      "case_type": "answerable",
+      "edge_type": "",
+      "question": "How many unused days can I carry over to the next year?",
+      "has_expected_answer": false,
+      "key_fact_count": 0,
+      "source_doc": "leave_policy.md",
+      "source_docs": [
+        "leave_policy.md"
+      ],
+      "supporting_quote": "Up to 5 unused days may be carried over to the next year."
+    },
+    {
+      "rejection_reason": "answerable_question_not_anchored",
+      "id": "case-001",
+      "case_type": "answerable",
+      "edge_type": "",
+      "question": "To whom should I submit my disclosure?",
+      "has_expected_answer": false,
+      "key_fact_count": 0,
+      "source_doc": "code_of_conduct.md",
+      "source_docs": [
+        "code_of_conduct.md"
+      ],
+      "supporting_quote": "Disclosures go to the line manager and Compliance."
+    },
+    {
+      "rejection_reason": "duplicate_question",
+      "id": "case-001",
+      "case_type": "answerable",
+      "edge_type": "",
+      "question": "How many unused days can I carry over to the next year?",
+      "has_expected_answer": false,
+      "key_fact_count": 0,
+      "source_doc": "leave_policy.md",
+      "source_docs": [
+        "leave_policy.md"
+      ],
+      "supporting_quote": "Up to 5 unused days may be carried over to the next year."
+    },
+    {
+      "rejection_reason": "duplicate_question",
+      "id": "case-001",
+      "case_type": "answerable",
+      "edge_type": "",
+      "question": "When do carried-over days expire?",
+      "has_expected_answer": false,
+      "key_fact_count": 0,
+      "source_doc": "leave_policy.md",
+      "source_docs": [
+        "leave_policy.md"
+      ],
+      "supporting_quote": "Carried-over days expire on 31 March."
+    },
+    {
+      "rejection_reason": "duplicate_question",
+      "id": "case-001",
+      "case_type": "answerable",
+      "edge_type": "",
+      "question": "Who can I raise a complaint to if I have a concern about the company's ethics?",
+      "has_expected_answer": false,
+      "key_fact_count": 0,
+      "source_doc": "code_of_conduct.md",
+      "source_docs": [],
+      "supporting_quote": ""
+    },
+    {
+      "rejection_reason": "duplicate_question",
+      "id": "case-001",
+      "case_type": "answerable",
+      "edge_type": "",
+      "question": "When do carried-over days expire?",
+      "has_expected_answer": false,
+      "key_fact_count": 0,
+      "source_doc": "leave_policy.md",
+      "source_docs": [
+        "leave_policy.md"
+      ],
+      "supporting_quote": "Carried-over days expire on 31 March."
+    },
+    {
+      "rejection_reason": "duplicate_question",
+      "id": "case-001",
+      "case_type": "answerable",
+      "edge_type": "",
+      "question": "How many working days' notice do I need to give for a leave request of 5 days or fewer?",
+      "has_expected_answer": false,
+      "key_fact_count": 0,
+      "source_doc": "leave_policy.md",
+      "source_docs": [
+        "leave_policy.md"
+      ],
+      "supporting_quote": "Leave requests of 5 days or fewer need 3 working days' notice."
+    },
+    {
+      "rejection_reason": "duplicate_question_embedding",
+      "id": "case-001",
+      "case_type": "answerable",
+      "edge_type": "",
+      "question": "How much notice is required for a leave request longer than 5 days?",
+      "has_expected_answer": false,
+      "key_fact_count": 0,
+      "source_doc": "leave_policy.md",
+      "source_docs": [
+        "leave_policy.md"
+      ],
+      "supporting_quote": "Requests longer than 5 days need 14 days' notice."
+    },
+    {
+      "rejection_reason": "duplicate_question_embedding",
+      "id": "case-001",
+      "case_type": "out_of_scope",
+      "edge_type": "",
+      "question": "If I work overtime on a weekend or public holiday, how many hours of time off in lieu (TOIL) will I get?",
+      "has_expected_answer": false,
+      "key_fact_count": 0,
+      "source_doc": "",
+      "source_docs": [
+        "expense_and_compensation_policy.md",
+        "leave_policy.md"
+      ],
+      "supporting_quote": ""
+    },
+    {
+      "rejection_reason": "duplicate_question_embedding",
+      "id": "case-001",
+      "case_type": "out_of_scope",
+      "edge_type": "",
+      "question": "What happens to the approved overtime I worked last week, and how will it be compensated?",
+      "has_expected_answer": false,
+      "key_fact_count": 0,
+      "source_doc": "",
+      "source_docs": [
+        "expense_and_compensation_policy.md",
+        "leave_policy.md"
+      ],
+      "supporting_quote": ""
+    },
+    {
+      "rejection_reason": "duplicate_question",
+      "id": "case-001",
+      "case_type": "out_of_scope",
+      "edge_type": "",
+      "question": "If I work 2 hours of approved overtime on a weekday, how many hours of time off in lieu (TOIL) will I receive, and what is my total pay for the overtime?",
+      "has_expected_answer": false,
+      "key_fact_count": 0,
+      "source_doc": "",
+      "source_docs": [
+        "expense_and_compensation_policy.md",
+        "leave_policy.md"
+      ],
+      "supporting_quote": ""
+    },
+    {
+      "rejection_reason": "ambiguous_question_not_anchored",
+      "id": "case-001",
+      "case_type": "edge",
+      "edge_type": "ambiguous",
+      "question": "How do I apply the rule in code_of_conduct.md?",
+      "has_expected_answer": false,
+      "key_fact_count": 0,
+      "source_doc": "code_of_conduct.md",
+      "source_docs": [
+        "code_of_conduct.md"
+      ],
+      "supporting_quote": ""
+    },
+    {
+      "rejection_reason": "duplicate_question_embedding",
+      "id": "case-001",
+      "case_type": "edge",
+      "edge_type": "ambiguous",
+      "question": "What are the core hours of the workweek for employees in the marketing department?",
+      "has_expected_answer": false,
+      "key_fact_count": 0,
+      "source_doc": "code_of_conduct.md",
+      "source_docs": [
+        "code_of_conduct.md"
+      ],
+      "supporting_quote": ""
+    },
+    {
+      "rejection_reason": "duplicate_question_embedding",
+      "id": "case-001",
+      "case_type": "edge",
+      "edge_type": "ambiguous",
+      "question": "What are the core hours of the workweek for remote employees?",
+      "has_expected_answer": true,
+      "key_fact_count": 0,
+      "source_doc": "code_of_conduct.md",
+      "source_docs": [
+        "code_of_conduct.md"
+      ],
+      "supporting_quote": ""
+    },
+    {
+      "rejection_reason": "duplicate_question_embedding",
+      "id": "case-001",
+      "case_type": "edge",
+      "edge_type": "ambiguous",
+      "question": "How do I apply the rule in code_of_conduct.md?",
+      "has_expected_answer": false,
+      "key_fact_count": 0,
+      "source_doc": "expense_and_compensation_policy.md",
+      "source_docs": [
+        "expense_and_compensation_policy.md"
+      ],
+      "supporting_quote": ""
+    },
+    {
+      "rejection_reason": "duplicate_question_embedding",
+      "id": "case-001",
+      "case_type": "edge",
+      "edge_type": "ambiguous",
+      "question": "What are the core hours of the workweek for employees in the marketing department?",
+      "has_expected_answer": true,
+      "key_fact_count": 0,
+      "source_doc": "",
+      "source_docs": [],
+      "supporting_quote": ""
+    },
+    {
+      "rejection_reason": "duplicate_question_embedding",
+      "id": "case-001",
+      "case_type": "edge",
+      "edge_type": "ambiguous",
+      "question": "What are the core hours of the workweek for employees in the marketing department?",
+      "has_expected_answer": true,
+      "key_fact_count": 0,
+      "source_doc": "",
+      "source_docs": [],
+      "supporting_quote": ""
+    }
+  ]
+}
