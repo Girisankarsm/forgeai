@@ -19,6 +19,8 @@ and a final report. It runs locally through Ollama.
 Demo A did not attach tools. Demo B attached `csv_lookup` and `calculator`,
 with no weather tool.
 
+What still fails and why: [HR report](runs_final/demo_a_hr/report.md) · [ship report](runs_final/demo_b_ship/report.md)
+
 ## Quick Start
 
 Requires Python 3.11+, Ollama, and Node.js for the web UI.
