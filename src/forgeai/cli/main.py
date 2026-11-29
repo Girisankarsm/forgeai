@@ -308,6 +308,7 @@ def build(
         resume=bool(run_id) and not no_cache,
         review_requirements=not auto,
         profile=selected_profile,
+        auto_intake=auto,
     )
     (run_dir / "run_config.json").write_text(
         json.dumps(

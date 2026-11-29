@@ -43,9 +43,34 @@ from forgeai.settings import LLMRole, Settings
 from forgeai.stages.eval_generator import EvalGeneratorInput, EvalGeneratorStage
 from forgeai.stages.generator import AgentGeneratorStage, GeneratorInput
 from forgeai.stages.groundability import GroundabilityGuardStage, GroundabilityInput
-from forgeai.stages.intake import IntakeInput, IntakeInterviewerStage
+from forgeai.stages.intake import (
+    IntakeInput,
+    IntakeInterviewerStage,
+    IntakeQuestion,
+)
 
 log = logging.getLogger(__name__)
+
+
+def _prompt_intake_questions(questions: list[IntakeQuestion]) -> dict[str, str]:
+    answers: dict[str, str] = {}
+    use_defaults = False
+    for question in questions[:5]:
+        print(f"\n{question.question}")
+        if question.why:
+            print(f"Why: {question.why}")
+        print(f"Default: {question.default or '(no default)'}")
+        if use_defaults:
+            answers[question.id] = question.default
+            continue
+        try:
+            answer = input("Your answer (press Enter for default): ").strip()
+        except (EOFError, KeyboardInterrupt):
+            use_defaults = True
+            answers[question.id] = question.default
+            continue
+        answers[question.id] = answer or question.default
+    return answers
 
 
 class PipelineEvent:
@@ -82,6 +107,7 @@ class Orchestrator:
         resume: bool = True,
         review_requirements: bool = False,
         profile: EvaluationProfile | None = None,
+        auto_intake: bool = True,
     ) -> None:
         self.run_dir = run_dir
         self.llm = llm
@@ -89,6 +115,7 @@ class Orchestrator:
         self.resume = resume
         self.review_requirements = review_requirements
         self.profile = profile or get_profile("final")
+        self.auto_intake = auto_intake
         self._state_path = run_dir / "run_state.json"
 
     # ------------------------------------------------------------------
@@ -123,6 +150,8 @@ class Orchestrator:
             hasher.update(role_config.model.encode())
             hasher.update(str(role_config.temperature).encode())
         hasher.update(str(self.review_requirements).encode())
+        if stage_name == "intake":
+            hasher.update(str(self.auto_intake).encode())
         return hasher.hexdigest()
 
     def _load_state(self) -> RunState:
@@ -431,7 +460,12 @@ class Orchestrator:
             yield PipelineEvent("meter", {"stage": "intake", "value": 0.25})
 
             intake_stage = IntakeInterviewerStage()
-            intake_input = IntakeInput(brief=brief, documents=docs, auto_mode=True)
+            intake_input = IntakeInput(
+                brief=brief,
+                documents=docs,
+                auto_mode=self.auto_intake,
+                answer_callback=None if self.auto_intake else _prompt_intake_questions,
+            )
             out = await intake_stage.run(
                 intake_input,
                 run_dir=self.run_dir,
@@ -526,6 +560,33 @@ class Orchestrator:
                 "## Open Risks:",
                 *[f"- {risk}" for risk in guard_out.updated_requirements.open_risks],
             ]
+            dialogue_path = self.run_dir / "intake_dialogue.json"
+            if dialogue_path.exists():
+                try:
+                    dialogue = json.loads(dialogue_path.read_text(encoding="utf-8"))
+                    requirement_lines.extend(
+                        [
+                            "",
+                            "## Intake dialogue",
+                            f"- **Answer source**: {dialogue.get('source', 'unknown')}",
+                            f"- **Question limit**: {dialogue.get('max_questions', 5)}",
+                        ]
+                    )
+                    questions_by_id = {
+                        item.get("id"): item
+                        for item in dialogue.get("questions", [])
+                        if isinstance(item, dict)
+                    }
+                    for question_id, question in questions_by_id.items():
+                        answer = dialogue.get("answers", {}).get(question_id, "")
+                        requirement_lines.extend(
+                            [
+                                f"- **Q:** {question.get('question', '')}",
+                                f"  **A:** {answer or 'No answer provided.'}",
+                            ]
+                        )
+                except (OSError, ValueError, TypeError) as exc:
+                    log.warning("Could not append intake dialogue to requirements.md: %s", exc)
             (self.run_dir / "requirements.md").write_text(
                 "\n".join(requirement_lines),
                 encoding="utf-8",
