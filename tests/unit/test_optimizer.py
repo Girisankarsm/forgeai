@@ -104,6 +104,26 @@ class TestClassifier:
         o = _output(checks=_checks(key_fact_match=False))
         assert classify_failure(o) == FailureCategory.HALLUCINATION
 
+    def test_refusal_specific_only_failure_on_refused_out_of_scope_case_is_prompt_defect(self):
+        o = _output(
+            checks=[
+                {
+                    "name": "refusal_correctness",
+                    "passed": True,
+                    "details": {"expected_refusal": True, "refused": True},
+                },
+                {
+                    "name": "refusal_specific",
+                    "passed": False,
+                    "details": {"refused": True},
+                },
+                {"name": "tool_call_correctness", "passed": True},
+                {"name": "citation_grounding", "passed": True},
+                {"name": "key_fact_match", "passed": True},
+            ]
+        )
+        assert classify_failure(o) == FailureCategory.PROMPT_DEFECT
+
     def test_all_pass_returns_other(self):
         o = _output(checks=_checks())
         assert classify_failure(o) == FailureCategory.OTHER

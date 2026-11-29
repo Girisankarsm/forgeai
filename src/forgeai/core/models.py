@@ -88,10 +88,13 @@ class ToolRef(BaseModel):
     requirement_ref: str
 
 
+DEFAULT_REFUSAL_TEXT = "That isn't covered by these policy documents. Please contact HR."
+
+
 class RefusalPolicy(BaseModel):
-    decline_template: str = "That topic isn't covered by these policy documents{topic_clause}."
-    supported_topics_template: str = "I can help with {must_answer_topics}."
-    redirect_template: str = "For other matters, please contact HR."
+    decline_template: str = DEFAULT_REFUSAL_TEXT
+    supported_topics_template: str = ""
+    redirect_template: str = ""
     additional_instructions: list[str] = Field(default_factory=list)
 
 

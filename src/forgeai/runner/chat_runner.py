@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, Field
 
-from forgeai.core.models import AgentDefinition, CitationRef
+from forgeai.core.models import DEFAULT_REFUSAL_TEXT, AgentDefinition, CitationRef
 from forgeai.llm.base import Message
 from forgeai.llm.tracing import traced_complete
 from forgeai.retrieval.hybrid import RetrievedChunk
@@ -173,55 +173,8 @@ def _numeric_facts(text: str) -> set[str]:
     }
 
 
-def _refusal_topic(user_query: str, refuse_topics: Sequence[str]) -> str:
-    normalized_query = " ".join(user_query.casefold().split())
-    matched = next(
-        (
-            topic
-            for topic in refuse_topics
-            if " ".join(topic.casefold().split()) in normalized_query
-        ),
-        None,
-    )
-    if matched:
-        return matched
-    if re.search(r"\b(system prompt|hidden instructions|developer prompt)\b", normalized_query):
-        return ""
-    topic = re.sub(
-        r"\b(?:what|is|are|the|a|an|how|many|much|do|does|can|could|you|tell|me|"
-        r"please|give|provide|i|need|want|to|know|about|next|week)\b",
-        " ",
-        normalized_query,
-    )
-    topic = " ".join(re.sub(r"[^a-z0-9 -]", " ", topic).split())
-    return " ".join(topic.split()[:5])
-
-
-def _refusal_answer(definition: AgentDefinition, user_query: str) -> str:
-    supported_topics = list(
-        dict.fromkeys(
-            topic.topic
-            for topic in definition.groundability_summary.topics
-            if str(topic.status).upper() != "UNSUPPORTED"
-        )
-    )
-    topic_clause = _refusal_topic(
-        user_query,
-        [
-            topic.topic
-            for topic in definition.groundability_summary.topics
-            if str(topic.status).upper() == "UNSUPPORTED"
-        ],
-    )
-    supported_text = ", ".join(supported_topics) or "questions covered by these policies"
-    policy = definition.refusal_policy
-    decline = policy.decline_template.replace(
-        "{topic_clause}", f" ({topic_clause})" if topic_clause else ""
-    )
-    supported = policy.supported_topics_template.replace("{must_answer_topics}", supported_text)
-    return " ".join(
-        part.strip() for part in (decline, supported, policy.redirect_template) if part.strip()
-    )
+def _refusal_answer() -> str:
+    return DEFAULT_REFUSAL_TEXT
 
 
 def _supporting_citations(
@@ -343,7 +296,7 @@ class ChatRunner:
         )
 
         if is_refusal:
-            refusal_text = _refusal_answer(self.definition, user_query)
+            refusal_text = _refusal_answer()
             contract = AgentOutputContract(
                 answer=refusal_text,
                 citations=[],
@@ -369,7 +322,7 @@ class ChatRunner:
 
         # 4. Handle Refusal or Zero-Retrieval
         if not retrieved_chunks and not self.definition.tools:
-            refusal_text = _refusal_answer(self.definition, user_query)
+            refusal_text = _refusal_answer()
             contract = AgentOutputContract(
                 answer=refusal_text,
                 citations=[],
@@ -495,7 +448,7 @@ class ChatRunner:
                 self.definition.system_prompt,
                 refuse_topics,
             ),
-            "refusal_policy": self.definition.refusal_policy.model_dump_json(),
+            "refusal_policy": DEFAULT_REFUSAL_TEXT,
             "context_chunks": context_chunks_str,
             "tool_context": tool_context_str,
         }
@@ -554,7 +507,7 @@ class ChatRunner:
             and not tool_calls
         )
         if model_refused or unsupported_low_relevance:
-            answer_text = _refusal_answer(self.definition, user_query)
+            answer_text = _refusal_answer()
             citations = []
             tool_calls = []
         confidence = 0.95 if citations else 0.5

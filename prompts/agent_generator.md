@@ -40,5 +40,6 @@ Return JSON adhering to AgentDefinition schema:
 - `min_score`: float (0.0 - 1.0)
 - `proposed_tools`: list of objects with `name`, `justification`, `requirement_ref`
 
-The platform supplies a structured refusal policy. Do not generate free-text
-refusal-policy content.
+The platform supplies a fixed refusal response: "That isn't covered by these policy
+documents. Please contact HR." Do not generate free-text refusal-policy content or
+add topic lists to refusals.

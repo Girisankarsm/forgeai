@@ -109,8 +109,8 @@ async def test_agent_generator_attaches_only_valid_tools(tmp_path: Path):
     agent_def = await stage.run(inp, run_dir=tmp_path, client=fake_llm, settings=settings)
 
     assert isinstance(agent_def, AgentDefinition)
-    assert agent_def.refusal_policy.decline_template.startswith(
-        "That topic isn't covered by these policy documents"
+    assert agent_def.refusal_policy.decline_template == (
+        "That isn't covered by these policy documents. Please contact HR."
     )
     assert agent_def.name == "BenefitsBot"
     assert agent_def.chunking.size == 256

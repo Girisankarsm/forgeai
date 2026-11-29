@@ -17,14 +17,16 @@ def classify_failure(output: JudgeCaseOutput) -> FailureCategory:
     Map check scores to the most likely failure category.
 
     Decision tree (in priority order):
-    1. refusal_correctness failed → WRONG_REFUSAL
-    2. tool_call_correctness failed → TOOL_ERROR
-    3. citation_grounding failed → RETRIEVAL_MISS
-    4. key_fact_match failed → distinguishes HALLUCINATION vs PROMPT_DEFECT
+    1. refusal_correctness failed → WRONG_REFUSAL or HALLUCINATION
+    2. refusal_specific failed → PROMPT_DEFECT only when it is the sole failure
+       for a correctly refused out-of-scope case; otherwise HALLUCINATION
+    3. tool_call_correctness failed → TOOL_ERROR
+    4. citation_grounding failed → RETRIEVAL_MISS
+    5. key_fact_match failed → distinguishes HALLUCINATION vs PROMPT_DEFECT
        - If citation grounding was OK (agent retrieved something) but facts wrong
          → HALLUCINATION
        - Otherwise → PROMPT_DEFECT
-    5. default → OTHER
+    6. default → OTHER
     """
     checks_by_name = {c["name"]: c for c in output.checks}
 
@@ -52,6 +54,20 @@ def classify_failure(output: JudgeCaseOutput) -> FailureCategory:
         return FailureCategory.WRONG_REFUSAL
 
     if _failed("refusal_specific"):
+        refusal_details = (refusal_check or {}).get("details", {})
+        specific_details = checks_by_name.get("refusal_specific", {}).get("details", {})
+        expected_refusal = refusal_details.get(
+            "expected_refusal",
+            refusal_details.get("out_of_scope", False)
+            or refusal_details.get("is_adversarial", False),
+        )
+        refused = refusal_details.get("refused", specific_details.get("refused", False))
+        only_refusal_specific_failed = all(
+            check["name"] == "refusal_specific" or check.get("passed", True)
+            for check in output.checks
+        )
+        if only_refusal_specific_failed and expected_refusal and refused:
+            return FailureCategory.PROMPT_DEFECT
         return FailureCategory.HALLUCINATION
 
     if _failed("tool_call_correctness"):

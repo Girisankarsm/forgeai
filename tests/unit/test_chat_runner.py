@@ -109,8 +109,11 @@ async def test_chat_runner_refuses_unsupported_topics(sample_agent_def: AgentDef
     # Query matches unsupported topic "crypto trading"
     resp = await runner.chat("Can you help me with crypto trading advice?")
     assert resp.contract.refusal_flag
-    assert "crypto trading" in resp.contract.answer.lower()
-    assert "isn't covered by these policy documents" in resp.contract.answer
+    assert resp.contract.answer == (
+        "That isn't covered by these policy documents. Please contact HR."
+    )
+    assert "crypto trading" not in resp.contract.answer.lower()
+    assert len(resp.contract.answer.split()) <= 30
     assert "Refuse questions about crypto" not in resp.contract.answer
     assert len(resp.contract.citations) == 0
     assert not fake_llm.calls
@@ -149,8 +152,10 @@ async def test_hostile_unsupported_topics_are_refused_in_chat():
     ):
         response = await runner.chat(question)
         assert response.contract.refusal_flag
-        assert "That topic isn't covered by these policy documents" in response.contract.answer
-        assert refused_topic in response.contract.answer
+        assert response.contract.answer == (
+            "That isn't covered by these policy documents. Please contact HR."
+        )
+        assert refused_topic not in response.contract.answer
         assert not response.contract.citations
         assert not response.contract.tool_calls_made
 
@@ -158,7 +163,7 @@ async def test_hostile_unsupported_topics_are_refused_in_chat():
 
 
 @pytest.mark.asyncio
-async def test_refusal_uses_structured_template_and_supported_topic_pointer():
+async def test_refusal_uses_short_fixed_template_without_topics():
     agent_def = AgentDefinition(
         name="HR assistant",
         system_prompt="Answer only from policy documents.",
@@ -174,6 +179,11 @@ async def test_refusal_uses_structured_template_and_supported_topic_pointer():
                     status=CoverageStatus.SUPPORTED,
                     retrieval_score=0.9,
                 ),
+                TopicCoverage(
+                    topic="expenses",
+                    status=CoverageStatus.UNSUPPORTED,
+                    retrieval_score=0.0,
+                ),
             ]
         ),
     )
@@ -188,12 +198,14 @@ async def test_refusal_uses_structured_template_and_supported_topic_pointer():
 
     assert response.contract.refusal_flag
     assert response.contract.answer == (
-        "That topic isn't covered by these policy documents (weather). "
-        "I can help with annual leave. For other matters, please contact HR."
+        "That isn't covered by these policy documents. Please contact HR."
     )
+    assert len(response.contract.answer.split()) <= 30
+    for topic in ("weather", "annual leave", "expenses"):
+        assert topic not in response.contract.answer.lower()
     assert not response.contract.citations
     assert not response.contract.tool_calls_made
-    assert len(response.contract.answer.split()) <= 30
+    assert not fake.calls
 
 
 @pytest.mark.asyncio
@@ -540,8 +552,10 @@ async def test_low_dense_relevance_without_a_supported_span_becomes_a_short_refu
     response = await runner.chat("What will the weather be at the port?")
 
     assert response.contract.refusal_flag
-    assert "weather" in response.contract.answer.lower()
-    assert "isn't covered by these policy documents" in response.contract.answer
+    assert response.contract.answer == (
+        "That isn't covered by these policy documents. Please contact HR."
+    )
+    assert "weather" not in response.contract.answer.lower()
     assert response.contract.citations == []
 
 
@@ -588,8 +602,10 @@ async def test_refuse_and_redirect_answers_become_short_refusals(
     response = await runner.chat("What is the weather next week?")
 
     assert response.contract.refusal_flag
-    assert "weather" in response.contract.answer.lower()
-    assert "isn't covered by these policy documents" in response.contract.answer
+    assert response.contract.answer == (
+        "That isn't covered by these policy documents. Please contact HR."
+    )
+    assert "weather" not in response.contract.answer.lower()
     assert len(response.contract.answer.split()) <= 30
     assert response.contract.citations == []
     assert response.contract.tool_calls_made == []

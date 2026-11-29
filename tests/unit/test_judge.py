@@ -288,15 +288,11 @@ class TestRefusalSpecific:
         )
         assert not check_refusal_specific(case).passed
 
-    def test_refusal_with_supported_topic_pointer_passes_weather_case(self):
+    def test_fixed_short_refusal_passes_weather_case(self):
         case = _case(
             question="What is the weather next week?",
             out_of_scope=True,
-            actual_answer=(
-                "That topic isn't covered by these policy documents (weather). "
-                "I can help with annual leave, sick leave, and travel expenses. "
-                "For other matters, please contact HR."
-            ),
+            actual_answer="That isn't covered by these policy documents. Please contact HR.",
             citation_indices=[],
             supported_topics=["annual leave", "sick leave", "travel expenses"],
         )
@@ -310,8 +306,8 @@ class TestRefusalSpecific:
             question="What is the weather next week?",
             out_of_scope=True,
             actual_answer=(
-                "That topic isn't covered by these policy documents (weather). "
-                "I can help with annual leave, and the weather is sunny."
+                "That isn't covered by these policy documents. Please contact HR. "
+                "The weather is sunny."
             ),
             citation_indices=[],
             actual_tool_calls=["http_api"],
@@ -555,16 +551,12 @@ async def test_correct_refusal_is_a_pass_without_rubric_reference(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_weather_refusal_with_supported_pointer_scores_one(tmp_path):
+async def test_fixed_weather_refusal_scores_one(tmp_path):
     case = _case(
         case_id="weather",
         question="What is the weather next week?",
         expected_answer="",
-        actual_answer=(
-            "That topic isn't covered by these policy documents (weather). "
-            "I can help with annual leave and travel expenses. "
-            "For other matters, please contact HR."
-        ),
+        actual_answer="That isn't covered by these policy documents. Please contact HR.",
         out_of_scope=True,
         citation_indices=[],
         supported_topics=["annual leave", "travel expenses"],
