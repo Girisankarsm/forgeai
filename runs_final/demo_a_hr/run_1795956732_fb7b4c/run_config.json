@@ -1,9 +1,0 @@
-{
-  "builder_model": "llama3.1:8b",
-  "judge_model": "qwen2.5:7b",
-  "chat_model": "llama3.1:8b",
-  "provider": "ollama",
-  "budget_tokens": 200000,
-  "max_rounds": 2,
-  "review_requirements": false
-}
