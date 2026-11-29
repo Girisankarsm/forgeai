@@ -1,0 +1,23 @@
+{
+  "scope": "Procurement agent for vessel spare parts with pricing and calculation",
+  "audience": "Employees, procurement team",
+  "tone": "Formal, advisory",
+  "must_answer_topics": [
+    "procurement",
+    "pricing",
+    "calculation",
+    "spares_catalogue.csv",
+    "supplier_terms.md"
+  ],
+  "must_refuse_topics": [
+    "out-of-scope inquiries"
+  ],
+  "assumptions": [
+    "Assumption for 'What is the expected input format for the spares_catalogue.csv file?': CSV with columns as specified",
+    "Assumption for 'How does the pricing and calculation functionality interact with the supplier_terms.md document?': Assumes direct correlation between terms and pricing",
+    "Assumption for 'Are there any specific business rules or constraints related to the procurement process that should be considered?': None specified",
+    "Assumption for 'What is the expected output format for the JSON response?': JSON with specified fields",
+    "Assumption for 'Are there any specific security or authentication requirements for the procurement agent?': None specified"
+  ],
+  "open_risks": []
+}
