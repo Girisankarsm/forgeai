@@ -5,6 +5,8 @@ import contextlib
 import json
 import logging
 import math
+from collections import Counter
+from datetime import UTC, datetime
 import time
 from collections import defaultdict, deque
 from pathlib import Path
@@ -13,6 +15,8 @@ from typing import Any, Literal
 import typer
 
 from forgeai.core.profiles import EvaluationProfile, get_profile
+from forgeai.judge.types import JudgeCaseOutput
+from forgeai.optimizer.classifier import classify_failure
 from forgeai.settings import Settings, validate_model_families
 
 app = typer.Typer(
@@ -36,6 +40,97 @@ def _configure_chat_logging(*, verbose: bool, log_level: str) -> None:
 def _prompt_chat_user() -> str:
     typer.echo("You: ", nl=False)
     return input()
+
+
+def _append_evaluation_record(
+    scorecard_path: Path,
+    judge_report_path: Path,
+    *,
+    label: str,
+) -> dict[str, Any]:
+    from forgeai.core.metrics import wilson_interval
+
+    scorecard = json.loads(scorecard_path.read_text(encoding="utf-8"))
+    judge_report = json.loads(judge_report_path.read_text(encoding="utf-8"))
+    if not isinstance(scorecard, dict) or not isinstance(judge_report, dict):
+        raise ValueError("Scorecard and judge report must contain JSON objects.")
+    summary = judge_report.get("summary")
+    if not isinstance(summary, dict):
+        raise ValueError("Judge report is missing its summary.")
+    n_cases = summary.get("n_cases")
+    n_passed = summary.get("passed", summary.get("n_passed"))
+    if (
+        not isinstance(n_cases, int)
+        or isinstance(n_cases, bool)
+        or not isinstance(n_passed, int)
+        or isinstance(n_passed, bool)
+        or n_cases < 0
+        or not 0 <= n_passed <= n_cases
+    ):
+        raise ValueError("Judge report has invalid pass counts.")
+
+    ci_low, ci_high = wilson_interval(n_passed, n_cases)
+    categories: Counter[str] = Counter()
+    cases = judge_report.get("cases", [])
+    if not isinstance(cases, list):
+        raise ValueError("Judge report cases must be an array.")
+    for case in cases:
+        if not isinstance(case, dict) or case.get("passed") is not False:
+            continue
+        if case.get("judge_unavailable"):
+            continue
+        checks = case.get("checks", [])
+        rubric_meta = case.get("rubric_meta", {})
+        if not isinstance(checks, list) or not isinstance(rubric_meta, dict):
+            raise ValueError("Judge report contains invalid case details.")
+        output = JudgeCaseOutput(
+            case_id=str(case.get("case_id", "")),
+            det_score=float(case.get("det_score") or 0.0),
+            rub_score=(
+                float(case["rub_score"])
+                if isinstance(case.get("rub_score"), (int, float))
+                else None
+            ),
+            final_score=(
+                float(case["final_score"])
+                if isinstance(case.get("final_score"), (int, float))
+                else None
+            ),
+            checks=checks,
+            rubric_meta=rubric_meta,
+            passed=False,
+            judge_unavailable=False,
+        )
+        categories[classify_failure(output).value] += 1
+
+    calibration = judge_report.get("calibration", {})
+    if not isinstance(calibration, dict):
+        raise ValueError("Judge report calibration must be an object.")
+    record: dict[str, Any] = {
+        "label": label,
+        "timestamp": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+        "source": "evaluation/judge_report.json",
+        "n_cases": n_cases,
+        "n_passed": n_passed,
+        "n_failing": n_cases - n_passed,
+        "pass_rate": n_passed / n_cases if n_cases else 0.0,
+        "pass_rate_ci_low": ci_low,
+        "pass_rate_ci_high": ci_high,
+        "ci_method": "wilson",
+        "mean_score": summary.get("mean_score", 0.0),
+        "judge_agreement": calibration.get("pearson_r"),
+        "judge_unavailable_count": summary.get("judge_unavailable_count", 0),
+        "per_category": dict(categories),
+    }
+
+    evaluations = scorecard.setdefault("evaluations", [])
+    if not isinstance(evaluations, list):
+        raise ValueError("Scorecard evaluations must be an array.")
+    evaluations.append(record)
+    scorecard["final_score"] = record["pass_rate"]
+    scorecard["final_mean_score"] = record["mean_score"]
+    scorecard_path.write_text(json.dumps(scorecard, indent=2), encoding="utf-8")
+    return record
 
 
 def _settings_with_models(
@@ -500,6 +595,7 @@ def eval(
     builder_model: str | None = typer.Option(None, "--builder-model", help="Builder model."),
     judge_model: str | None = typer.Option(None, "--judge-model", help="Judge model."),
     profile: Literal["dev", "final"] = typer.Option("final", "--profile"),
+    label: str = typer.Option("manual_eval", "--label", help="Label for scorecard history."),
 ) -> None:
     """Re-run evaluation on a completed run."""
     import asyncio
@@ -694,11 +790,21 @@ def eval(
         (output_dir / "scorecard.json").write_text(
             scorecard.model_dump_json(indent=2), encoding="utf-8"
         )
+        evaluation_record = _append_evaluation_record(
+            run_dir / "scorecard.json",
+            output_dir / "judge_report.json",
+            label=label,
+        )
         typer.echo(
             f"Evaluated {len(outputs)} cases; pass rate "
             f"{summary['pass_rate']:.4f}, mean case score {summary['mean_score']:.4f}, "
             f"judge unavailable {summary['judge_unavailable_count']}, "
             f"rubric skipped {summary['rubric_skipped_count']}."
+        )
+        typer.echo(
+            f"Scorecard entry: {evaluation_record['label']} "
+            f"{evaluation_record['pass_rate']:.4f} "
+            f"({evaluation_record['n_passed']}/{evaluation_record['n_cases']})"
         )
         typer.echo(f"Results: {output_dir}")
 
