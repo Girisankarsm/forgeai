@@ -102,9 +102,13 @@ def generate_markdown_report(
             "Each case score combines **60% Deterministic checks** (citation grounding, tool "
             "correctness, refusal correctness, and key fact match) and **40% LLM Rubric judge** "
             "(faithfulness, completeness, conciseness, and tone evaluated with candidate/reference "
-            "position swap). Mean Case Score is the continuous mean across judgeable cases. Pass "
-            "Rate is the share of cases scoring at least 70%; its interval uses the Wilson score "
-            "method.",
+            "position swap). Out-of-scope and adversarial cases use a "
+            "refusal-specific deterministic "
+            "score: they require a refusal, no citations, no unsupported claims, and short text; "
+            "the rubric is not used for those cases. `passed` means deterministic gates pass and "
+            "the final score is at least 70% (refusal cases require all refusal-specific gates). "
+            "Mean Case Score is the continuous mean across judgeable cases. Pass Rate is the share "
+            "of passed cases; its interval uses the Wilson score method.",
             "",
         ]
     )

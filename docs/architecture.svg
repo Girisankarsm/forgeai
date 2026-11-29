@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="920" viewBox="0 0 1400 920" role="img" aria-labelledby="title desc">
+  <title id="title">ForgeAI architecture</title>
+  <desc id="desc">Architecture diagram showing the React frontend, FastAPI API, asynchronous build stages, local Ollama model interface, file based run artifacts, retrieval and chat runtime, evaluation and optimization.</desc>
+  <defs>
+    <style>
+      text{font-family:Inter,Arial,sans-serif;fill:#17212b}.title{font-size:30px;font-weight:700}.sub{font-size:15px;fill:#4b5966}.head{font-size:18px;font-weight:700}.body{font-size:14px}.small{font-size:12px;fill:#42505c}.box{fill:#fff;stroke:#34495e;stroke-width:2;rx:12}.blue{fill:#eaf3ff;stroke:#3976b8}.green{fill:#e9f7f0;stroke:#34865c}.gold{fill:#fff5dd;stroke:#be8a1f}.purple{fill:#f4edff;stroke:#7c58b5}.line{stroke:#526575;stroke-width:2.4;fill:none;marker-end:url(#arrow)}.dash{stroke-dasharray:7 6}
+    </style>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#526575"/></marker>
+  </defs>
+  <rect width="1400" height="920" fill="#f7f9fb"/>
+  <text x="48" y="52" class="title">ForgeAI — project architecture</text>
+  <text x="48" y="78" class="sub">Agent builder and document-grounded agent runtime · components confirmed from source code</text>
+
+  <rect x="48" y="112" width="250" height="128" class="box blue"/>
+  <text x="70" y="145" class="head">Web UI</text>
+  <text x="70" y="172" class="body">React 18 · TypeScript · Vite</text>
+  <text x="70" y="195" class="body">React Router · TanStack Query</text>
+  <text x="70" y="218" class="body">Build, Verdict, Talk, Archive…</text>
+
+  <rect x="380" y="112" width="310" height="128" class="box blue"/>
+  <text x="402" y="145" class="head">FastAPI application</text>
+  <text x="402" y="172" class="body">REST endpoints · upload docs</text>
+  <text x="402" y="195" class="body">SSE run progress and chat API</text>
+  <text x="402" y="218" class="body">Background async orchestration</text>
+  <path d="M298 176H380" class="line"/><text x="311" y="163" class="small">HTTP / SSE</text>
+
+  <rect x="780" y="112" width="270" height="128" class="box gold"/>
+  <text x="802" y="145" class="head">Ollama adapter</text>
+  <text x="802" y="172" class="body">LLMClient interface</text>
+  <text x="802" y="195" class="body">/api/chat + /api/embeddings</text>
+  <text x="802" y="218" class="body">Builder, judge, embedding models</text>
+  <path d="M690 176H780" class="line"/><text x="706" y="163" class="small">model calls</text>
+
+  <rect x="1120" y="112" width="230" height="128" class="box gold"/>
+  <text x="1142" y="145" class="head">Ollama service</text>
+  <text x="1142" y="172" class="body">Local inference server</text>
+  <text x="1142" y="195" class="body">Configured default models</text>
+  <text x="1142" y="218" class="body">Compose includes Ollama</text>
+  <path d="M1050 176H1120" class="line"/>
+
+  <rect x="48" y="300" width="1302" height="250" class="box green"/>
+  <text x="72" y="335" class="head">Agent build pipeline (Orchestrator, async stages)</text>
+  <rect x="74" y="372" width="210" height="125" class="box"/>
+  <text x="94" y="405" class="head">1 · Intake</text><text x="94" y="433" class="body">Profile docs</text><text x="94" y="456" class="body">Extract requirements</text><text x="94" y="479" class="body">Optional human checkpoint</text>
+  <rect x="326" y="372" width="220" height="125" class="box"/>
+  <text x="346" y="405" class="head">2 · Groundability</text><text x="346" y="433" class="body">Index corpus</text><text x="346" y="456" class="body">Check topic support</text><text x="346" y="479" class="body">Mark unsupported topics</text>
+  <rect x="588" y="372" width="210" height="125" class="box"/>
+  <text x="608" y="405" class="head">3 · Generator</text><text x="608" y="433" class="body">Create AgentDefinition</text><text x="608" y="456" class="body">Prompt, retrieval, tools</text><text x="608" y="479" class="body">Persist JSON artifact</text>
+  <rect x="840" y="372" width="210" height="125" class="box"/>
+  <text x="860" y="405" class="head">4 · Eval generator</text><text x="860" y="433" class="body">Build evaluation cases</text><text x="860" y="456" class="body">Coverage / quality gates</text><text x="860" y="479" class="body">Answerable + refusal cases</text>
+  <rect x="1092" y="372" width="230" height="125" class="box"/>
+  <text x="1112" y="405" class="head">5 · Optimizer</text><text x="1112" y="433" class="body">Run agent on eval cases</text><text x="1112" y="456" class="body">Judge → classify → patch</text><text x="1112" y="479" class="body">Up to 3 rounds; rollback</text>
+  <path d="M284 434H326M546 434H588M798 434H840M1050 434H1092" class="line"/>
+  <path d="M915 372V270H915V240" class="line dash"/><text x="927" y="285" class="small">stages call LLM</text>
+
+  <rect x="48" y="610" width="390" height="230" class="box purple"/>
+  <text x="72" y="646" class="head">Document and retrieval core</text>
+  <text x="72" y="679" class="body">PDF · DOCX · CSV · TXT · Markdown loaders</text>
+  <text x="72" y="707" class="body">Overlapping text chunks with source offsets</text>
+  <text x="72" y="735" class="body">Sparse BM25 + dense embedding cosine ranks</text>
+  <text x="72" y="763" class="body">Reciprocal Rank Fusion (RRF), top-k retrieval</text>
+  <text x="72" y="803" class="small">No external vector database in this implementation.</text>
+
+  <rect x="505" y="610" width="390" height="230" class="box blue"/>
+  <text x="529" y="646" class="head">Built agent chat runtime</text>
+  <text x="529" y="679" class="body">Load AgentDefinition + indexed corpus</text>
+  <text x="529" y="707" class="body">Refusal checks → retrieval → prompt + evidence</text>
+  <text x="529" y="735" class="body">LLM answer → heuristic citation matching</text>
+  <text x="529" y="763" class="body">Typed response: answer, sources, confidence</text>
+  <text x="529" y="803" class="small">Built-in registry exists; chat currently executes calculator inline.</text>
+  <path d="M438 722H505" class="line"/>
+
+  <rect x="960" y="610" width="390" height="230" class="box gold"/>
+  <text x="984" y="646" class="head">Evaluation + persistence</text>
+  <text x="984" y="679" class="body">Deterministic citation/refusal/tool checks</text>
+  <text x="984" y="707" class="body">LLM rubric judge; 60% deterministic + 40% rubric</text>
+  <text x="984" y="735" class="body">Failure classifier → targeted patches → regression guard</text>
+  <text x="984" y="763" class="body">runs/&lt;id&gt; stores JSON, reports, trace JSONL, vectors</text>
+  <text x="984" y="803" class="small">Run status is file backed; no database is shown in source.</text>
+  <path d="M895 722H960" class="line"/>
+
+  <path d="M1230 497V574H1155V610" class="line"/>
+  <path d="M690 240V275H243V610" class="line dash"/>
+  <path d="M690 240V575H700V610" class="line dash"/>
+  <text x="48" y="884" class="small">Implementation boundary: SVG reflects repository source/configuration, not an inferred production deployment.</text>
+</svg>

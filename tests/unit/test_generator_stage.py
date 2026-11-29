@@ -11,10 +11,12 @@ from forgeai.core.models import (
     Requirements,
     TopicCoverage,
 )
+from forgeai.ingest.loaders import LoadedDocument
 from forgeai.llm.fake import FakeLLMClient
 from forgeai.settings import Settings
 from forgeai.stages.generator import AgentGeneratorStage, GeneratorInput
 from forgeai.tools.registry import get_default_tool_registry
+from forgeai.tools.validator import infer_required_tool_names
 
 
 @pytest.mark.asyncio
@@ -121,3 +123,148 @@ async def test_agent_generator_attaches_only_valid_tools(tmp_path: Path):
 
     # Verify persisted agent_v0.json
     assert (tmp_path / "agent_v0.json").exists()
+
+
+@pytest.mark.parametrize(
+    ("scope", "topics", "document_types", "must_refuse", "expected"),
+    [
+        (
+            "HR policy assistant",
+            ["leave entitlements", "expenses", "overtime"],
+            ["md"],
+            ["live weather"],
+            [],
+        ),
+        (
+            "Ship-spares lookup and ordering assistant",
+            ["part availability", "prices", "lead times", "minimum orders"],
+            ["csv", "md"],
+            [],
+            ["csv_lookup", "calculator"],
+        ),
+        (
+            "Catalogue lookup assistant",
+            ["part-number lookup", "lead times"],
+            ["csv"],
+            [],
+            ["csv_lookup"],
+        ),
+        (
+            "Stock assistant",
+            ["stock quantities"],
+            ["csv"],
+            [],
+            ["csv_lookup", "calculator"],
+        ),
+        (
+            "Order cost assistant",
+            ["arithmetic totals"],
+            ["md"],
+            [],
+            ["calculator"],
+        ),
+        (
+            "Marine service assistant for live weather",
+            ["live weather forecasts"],
+            ["md"],
+            [],
+            ["http_api"],
+        ),
+        (
+            "Contract deadline assistant",
+            ["current date", "days until contract deadline"],
+            ["md"],
+            [],
+            ["current_date"],
+        ),
+        (
+            "HR policy assistant",
+            ["annual leave entitlements"],
+            ["csv"],
+            [],
+            [],
+        ),
+    ],
+    ids=[
+        "hr-no-tools",
+        "ship-both-tools",
+        "csv-lookup-only",
+        "csv-quantity-needs-calculator",
+        "calculator-without-csv",
+        "live-weather",
+        "relative-date",
+        "unrelated-csv-does-not-add-tool",
+    ],
+)
+def test_tool_selection_uses_requirements_and_document_manifest(
+    scope: str,
+    topics: list[str],
+    document_types: list[str],
+    must_refuse: list[str],
+    expected: list[str],
+):
+    requirements = Requirements(
+        scope=scope,
+        audience="users",
+        tone="concise",
+        must_answer_topics=topics,
+        must_refuse_topics=must_refuse,
+    )
+    documents = [
+        LoadedDocument(
+            filename=f"document.{doc_type}",
+            content="",
+            doc_type=doc_type,
+            size_bytes=0,
+        )
+        for doc_type in document_types
+    ]
+
+    assert infer_required_tool_names(requirements, documents) == expected
+
+
+@pytest.mark.asyncio
+async def test_generator_adds_required_ship_calculator_when_model_omits_it(tmp_path: Path):
+    fake_llm = FakeLLMClient()
+    fake_llm.enqueue_json(
+        {
+            "name": "ShipSupplyBot",
+            "system_prompt": "Answer using the supplied parts catalogue.",
+            "proposed_tools": [
+                {
+                    "name": "csv_lookup",
+                    "justification": "Look up part rows in the attached catalogue.",
+                    "requirement_ref": "part availability",
+                }
+            ],
+            "refusal_policy": "Refuse requests outside the supported catalogue.",
+        }
+    )
+    requirements = Requirements(
+        scope="Ship-spares assistant for catalogue lookups and order pricing.",
+        audience="procurement staff",
+        tone="concise",
+        must_answer_topics=["part availability", "unit prices", "order totals"],
+    )
+    documents = [
+        LoadedDocument(
+            filename="spares.csv",
+            content="part,unit_price\nSP-3001,48.00",
+            doc_type="csv",
+            size_bytes=34,
+        )
+    ]
+
+    agent = await AgentGeneratorStage().run(
+        GeneratorInput(
+            requirements=requirements,
+            groundability=GroundabilitySummary(),
+            documents=documents,
+        ),
+        run_dir=tmp_path,
+        client=fake_llm,
+        settings=Settings(),
+    )
+
+    assert [tool.name for tool in agent.tools] == ["csv_lookup", "calculator"]
+    assert set(agent.generation_rationale) == {"csv_lookup", "calculator"}

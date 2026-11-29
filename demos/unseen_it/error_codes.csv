@@ -1,0 +1,4 @@
+code,service,symptom,resolution,priority
+NET-104,VPN,Connection timed out,Check automatic device time and update Harborline Access,medium
+AUTH-208,Sign-in,Password reset link expired,Request a new reset link from the sign-in page,low
+DEVICE-312,Managed laptop,Applications unavailable after restart,Wait five minutes for device-management checks,medium

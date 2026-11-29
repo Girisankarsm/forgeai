@@ -20,9 +20,13 @@ class LLMResponse(BaseModel):
 
     content: str
     model: str
+    provider: str = "unknown"
     prompt_tokens: int = 0
     completion_tokens: int = 0
     latency_ms: float = 0.0
+    load_duration_ms: float | None = None
+    inference_duration_ms: float | None = None
+    retry_count: int = 0
     raw: dict[str, Any] = Field(default_factory=dict)
 
     @property
@@ -47,6 +51,8 @@ class LLMClient(ABC):
 
     Implementations: OllamaClient, FakeLLMClient, OpenAIClient (future).
     """
+
+    provider: str = "unknown"
 
     @abstractmethod
     async def complete(

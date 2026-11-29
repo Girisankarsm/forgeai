@@ -35,4 +35,17 @@ describe("HeatRail", () => {
     render(<HeatRail stages={STAGES} />);
     expect(screen.getByRole("list")).toHaveAttribute("aria-live", "polite");
   });
+
+  it("shows a degraded stage reason", () => {
+    render(
+      <HeatRail
+        stages={[
+          { id: "eval", label: "Eval Generator", status: "degraded", reason: "Only 18 valid cases." },
+        ]}
+      />,
+    );
+    expect(screen.getByRole("button", { name: /eval generator: degraded/i })).toHaveTextContent(
+      "Only 18 valid cases.",
+    );
+  });
 });

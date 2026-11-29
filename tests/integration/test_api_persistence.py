@@ -230,6 +230,7 @@ async def test_chat_session_survives_api_process_restart(api_client):
 
 @pytest.mark.asyncio
 async def test_ui_created_run_answers_two_part_chat_question(tmp_path, monkeypatch):
+    monkeypatch.setenv("FORGE_ENV", "test")
     leave_text = (
         "Shore staff receive 24 working days of annual leave, "
         "increasing to 27 days after five years."

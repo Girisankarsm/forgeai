@@ -19,6 +19,9 @@ Groundability Summary:
 Available Tools:
 {{ available_tools }}
 
+Required Tools (include exactly these tools and no others):
+{{ required_tools }}
+
 ## Core Principles
 1. Never promise answers for unsupported or must-refuse topics.
 2. Refuse strictly and politely when questions fall outside scope.

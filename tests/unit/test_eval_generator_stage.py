@@ -639,7 +639,9 @@ async def test_rejected_candidates_record_gate_reason_and_retry_uses_a_new_quote
 
 
 @pytest.mark.asyncio
-async def test_two_document_gate_rejects_a_source_that_alone_answers_the_question() -> None:
+async def test_two_document_gate_rejects_a_source_that_alone_answers_the_question(
+    tmp_path: Path,
+) -> None:
     quote_a = "Approved weekday overtime for grade A staff converts to time off in lieu."
     quote_b = "Weekday overtime for grade D staff is paid at 1.5 times the base hourly rate."
     client = EvidenceCheckClient(can_fully_answer=True)
@@ -648,13 +650,18 @@ async def test_two_document_gate_rejects_a_source_that_alone_answers_the_questio
         {"leave_policy.md": quote_a, "expense_policy.md": quote_b},
         client,
         "test-model",
+        temperature=0.0,
+        timeout=30.0,
+        run_dir=tmp_path,
     )
     assert not accepted
     assert reason.startswith("one_source_alone_sufficient_")
 
 
 @pytest.mark.asyncio
-async def test_out_of_scope_support_check_returns_unavailable_for_unparseable_judgment() -> None:
+async def test_out_of_scope_support_check_returns_unavailable_for_unparseable_judgment(
+    tmp_path: Path,
+) -> None:
     client = EvidenceCheckClient(supports_answer=None)
     result = await _check_chunk_supports_answer(
         "What does this policy say about approval?",
@@ -662,6 +669,9 @@ async def test_out_of_scope_support_check_returns_unavailable_for_unparseable_ju
         "policy.md",
         client,
         "test-model",
+        temperature=0.0,
+        timeout=30.0,
+        run_dir=tmp_path,
     )
     assert result is None
 

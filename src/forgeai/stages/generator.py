@@ -24,7 +24,7 @@ from forgeai.llm.base import Message, StageFailure
 from forgeai.llm.structured import structured_call
 from forgeai.settings import Settings
 from forgeai.tools.registry import ToolRegistry, get_default_tool_registry
-from forgeai.tools.validator import validate_tool_selection
+from forgeai.tools.validator import infer_required_tool_names, validate_tool_selection
 
 if TYPE_CHECKING:
     from forgeai.llm.base import LLMClient
@@ -96,6 +96,7 @@ class AgentGeneratorStage:
                 log.warning("Cached agent definition is invalid and will be regenerated: %s", exc)
 
         registry = input.registry or get_default_tool_registry()
+        required_tool_names = infer_required_tool_names(input.requirements, input.documents)
 
         # Format prompt
         prompt_template = (Path("prompts") / "agent_generator.md").read_text()
@@ -120,6 +121,10 @@ class AgentGeneratorStage:
                 "{{ available_tools }}",
                 json.dumps([t.to_json_schema() for t in registry.list_tools()], indent=2),
             )
+            .replace(
+                "{{ required_tools }}",
+                "\n".join(f"- {name}" for name in required_tool_names) or "- None",
+            )
         )
 
         system_prompt = (Path("prompts") / "agent_generator_system.md").read_text()
@@ -128,14 +133,18 @@ class AgentGeneratorStage:
             Message(role="user", content=prompt_content),
         ]
 
+        role_config = settings.role_config("builder")
         llm_out = await structured_call(
             client=client,
             messages=messages,
             schema=AgentGeneratorLLMOutput,
-            model=settings.default_model,
+            model=role_config.model,
             stage=self.name,
             run_dir=run_dir,
             max_retries=settings.max_retries,
+            temperature=role_config.temperature,
+            timeout=role_config.timeout,
+            role="builder",
         )
 
         if isinstance(llm_out, StageFailure):
@@ -144,7 +153,8 @@ class AgentGeneratorStage:
             )
         parsed = llm_out
 
-        # Two-step tool validation: Reject ungrounded tools deterministically
+        # Validate model proposals, then enforce the exact tool set derived from
+        # the requirements and document manifest.
         val_result = validate_tool_selection(
             brief=input.requirements.scope,
             requirements=input.requirements,
@@ -153,12 +163,99 @@ class AgentGeneratorStage:
             documents=input.documents,
         )
 
-        accepted_tools = val_result.accepted
         generation_rationale: dict[str, str] = {}
-        for t in accepted_tools:
-            generation_rationale[t.name] = t.justification
-        for rej in val_result.rejected:
-            generation_rationale[rej.tool_ref.name] = f"REJECTED: {rej.reason}"
+        required_names = set(required_tool_names)
+        accepted_proposals: dict[str, ToolRef] = {}
+        rejected_reasons: dict[str, str] = {}
+        for proposed in parsed.proposed_tools:
+            if proposed.name not in required_names:
+                rejected_reasons[proposed.name] = (
+                    f"Tool '{proposed.name}' was not selected from the requirements "
+                    "and document manifest."
+                )
+            elif proposed in val_result.accepted:
+                accepted_proposals.setdefault(proposed.name, proposed)
+
+        fallback_justifications = {
+            "csv_lookup": "Look up required records in the attached CSV document.",
+            "calculator": "Calculate required totals using supported prices and quantities.",
+            "http_api": "Fetch the live weather data requested by the requirements.",
+            "current_date": "Resolve the current date or relative deadline requested.",
+        }
+        reference_terms = {
+            "csv_lookup": (
+                "lookup",
+                "look up",
+                "catalog",
+                "inventory",
+                "availability",
+                "stock",
+                "part",
+                "sku",
+                "lead time",
+                "minimum order",
+            ),
+            "calculator": (
+                "total",
+                "quantity",
+                "unit price",
+                "freight",
+                "arithmetic",
+                "calculate",
+                "calculation",
+                "price",
+                "cost",
+            ),
+            "http_api": ("weather", "forecast", "temperature", "rain", "wind"),
+            "current_date": (
+                "today",
+                "current date",
+                "current time",
+                "deadline",
+                "expiry",
+                "days until",
+            ),
+        }
+        accepted_tools: list[ToolRef] = []
+        for name in required_tool_names:
+            if registry.get(name) is None:
+                raise RuntimeError(f"Required tool '{name}' is not registered.")
+            reference = next(
+                (
+                    topic
+                    for topic in input.requirements.must_answer_topics
+                    if any(term in topic.casefold() for term in reference_terms[name])
+                ),
+                input.requirements.scope,
+            )
+            candidate = accepted_proposals.get(name) or ToolRef(
+                name=name,
+                justification=fallback_justifications[name],
+                requirement_ref=reference,
+            )
+            checked = validate_tool_selection(
+                brief=input.requirements.scope,
+                requirements=input.requirements,
+                proposed_tools=[candidate],
+                registry=registry,
+                documents=input.documents,
+            )
+            if not checked.accepted:
+                reason = (
+                    checked.rejected[0].reason
+                    if checked.rejected
+                    else "Tool validation returned no accepted result."
+                )
+                raise RuntimeError(f"Required tool '{name}' failed validation: {reason}")
+            accepted = checked.accepted[0]
+            accepted_tools.append(accepted)
+            generation_rationale[name] = accepted.justification
+
+        for name, reason in rejected_reasons.items():
+            generation_rationale[name] = f"REJECTED: {reason}"
+
+        if {tool.name for tool in accepted_tools} != required_names:
+            raise RuntimeError("Generated tool selection does not match the required tool set.")
 
         # Construct AgentDefinition
         agent_def = AgentDefinition(

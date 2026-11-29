@@ -32,10 +32,18 @@ _TOOL_KEYWORDS: dict[str, list[str]] = {
         "calculation",
         "arithmetic",
         "math",
+        "quantity",
+        "quantities",
+        "unit price",
+        "unit prices",
+        "freight",
         "price",
+        "prices",
         "pricing",
         "total",
+        "totals",
         "cost",
+        "costs",
         "sum",
         "discount",
         "tax",
@@ -53,10 +61,16 @@ _TOOL_KEYWORDS: dict[str, list[str]] = {
         "catalogue",
         "catalog",
         "inventory",
+        "availability",
         "spreadsheet",
         "part number",
         "parts",
+        "part",
         "sku",
+        "lead time",
+        "lead times",
+        "minimum order",
+        "minimum orders",
         "database",
         "records",
         "rows",
@@ -87,6 +101,7 @@ _TOOL_KEYWORDS: dict[str, list[str]] = {
         "schedule",
         "calendar",
         "days since",
+        "days until",
         "relative time",
     ],
 }
@@ -114,6 +129,83 @@ def _matches_keywords(text: str, keywords: list[str]) -> bool:
         if re.search(pattern, text_lower):
             return True
     return False
+
+
+def infer_required_tool_names(
+    requirements: Requirements,
+    documents: list[LoadedDocument] | None = None,
+) -> list[str]:
+    """Derive the exact tool set from must-answer topics and the document manifest."""
+    topics = " ".join(requirements.must_answer_topics)
+    scope_and_topics = f"{requirements.scope} {topics}"
+    has_csv = bool(documents and any(doc.doc_type.lower() == "csv" for doc in documents))
+
+    required: list[str] = []
+    if has_csv and _matches_keywords(
+        topics,
+        [
+            "lookup",
+            "look up",
+            "catalogue",
+            "catalog",
+            "inventory",
+            "availability",
+            "stock",
+            "part",
+            "sku",
+            "lead time",
+            "lead times",
+            "minimum order",
+            "minimum orders",
+            "supplier records",
+        ],
+    ):
+        required.append("csv_lookup")
+    if _matches_keywords(
+        topics,
+        [
+            "total",
+            "totals",
+            "quantity",
+            "quantities",
+            "unit price",
+            "unit prices",
+            "freight",
+            "arithmetic",
+            "calculate",
+            "calculation",
+            "pricing",
+            "price",
+            "prices",
+            "cost",
+            "costs",
+            "sum",
+            "discount",
+            "multiply",
+            "divide",
+        ],
+    ):
+        required.append("calculator")
+    if _matches_keywords(
+        scope_and_topics, ["weather", "forecast", "temperature", "rain", "wind"]
+    ) and _matches_keywords(scope_and_topics, ["live", "real-time", "current"]):
+        required.append("http_api")
+    if _matches_keywords(
+        scope_and_topics,
+        [
+            "today",
+            "current date",
+            "current time",
+            "deadline",
+            "expiry",
+            "expires",
+            "days until",
+            "days since",
+            "date calculation",
+        ],
+    ):
+        required.append("current_date")
+    return required
 
 
 def validate_tool_selection(

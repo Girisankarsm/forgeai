@@ -151,15 +151,19 @@ class GroundabilityGuardStage:
                     Message(role="user", content=prompt),
                 ]
 
+                role_config = settings.role_config("builder")
                 entailment = await structured_call(
                     client=client,
                     messages=messages,
                     schema=EntailmentCheckOutput,
-                    model=settings.default_model,
+                    model=role_config.model,
                     stage=self.name,
                     run_dir=run_dir,
                     max_retries=settings.max_retries,
                     max_tokens=256,
+                    temperature=role_config.temperature,
+                    timeout=role_config.timeout,
+                    role="builder",
                 )
 
             if isinstance(entailment, StageFailure):

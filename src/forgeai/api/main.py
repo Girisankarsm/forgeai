@@ -14,6 +14,7 @@ import shutil
 import time
 import uuid
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Any, cast
 
@@ -24,17 +25,34 @@ from pydantic import BaseModel, ValidationError
 from sse_starlette.sse import EventSourceResponse
 
 from forgeai.core.models import AgentDefinition, Requirements, RunState
-from forgeai.llm.base import Message
+from forgeai.llm.base import LLMClient, Message
+from forgeai.llm.factory import create_llm_client
 from forgeai.llm.guard import verify_llm_production_guard
 from forgeai.llm.ollama import OllamaClient
 from forgeai.orchestrator.orchestrator import Orchestrator
 from forgeai.retrieval.hybrid import HybridRetriever
 from forgeai.runner.chat_runner import ChatRunner
-from forgeai.settings import get_settings
+from forgeai.settings import Settings, get_settings, validate_model_families
 
 log = logging.getLogger(__name__)
 
-app = FastAPI(title="ForgeAI API", version="1.0.0")
+
+def _create_llm_client(settings: Settings) -> LLMClient:
+    if settings.llm_provider == "ollama":
+        return OllamaClient(
+            base_url=settings.ollama_base_url,
+            timeout=settings.request_timeout,
+        )
+    return create_llm_client(settings)
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    get_settings()
+    yield
+
+
+app = FastAPI(title="ForgeAI API", version="1.0.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -203,6 +221,10 @@ async def create_run(
     base_settings = get_settings()
     selected_builder_model = builder_model or base_settings.default_model
     selected_judge_model = judge_model or base_settings.judge_model
+    try:
+        validate_model_families(selected_builder_model, selected_judge_model)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     selected_budget = (
         budget_tokens if budget_tokens is not None else base_settings.default_token_budget
     )
@@ -213,14 +235,15 @@ async def create_run(
         raise HTTPException(status_code=422, detail="max_rounds must be between 1 and 3")
     if selected_budget < 1000:
         raise HTTPException(status_code=422, detail="Token budget must be at least 1,000.")
-    settings = base_settings.model_copy(
-        update={
-            "default_model": selected_builder_model,
-            "judge_model": selected_judge_model,
-            "max_optimizer_iterations": selected_rounds,
-            "default_token_budget": selected_budget,
-        }
-    )
+    settings_updates: dict[str, Any] = {
+        "default_model": selected_builder_model,
+        "judge_model": selected_judge_model,
+        "max_optimizer_iterations": selected_rounds,
+        "default_token_budget": selected_budget,
+    }
+    if builder_model is not None:
+        settings_updates["chat_model"] = None
+    settings = base_settings.model_copy(update=settings_updates)
     run_id = f"run_{int(time.time())}_{uuid.uuid4().hex[:6]}"
     run_dir = settings.run_dir(run_id)
     docs_dir = run_dir / "docs"
@@ -261,6 +284,8 @@ async def create_run(
             {
                 "builder_model": selected_builder_model,
                 "judge_model": selected_judge_model,
+                "chat_model": settings.role_config("chat").model,
+                "provider": settings.llm_provider,
                 "budget_tokens": selected_budget,
                 "max_rounds": selected_rounds,
                 "review_requirements": review_requirements,
@@ -276,10 +301,7 @@ async def create_run(
     )
 
     # Initialize LLM Client with guard
-    llm = OllamaClient(
-        base_url=settings.ollama_base_url,
-        timeout=settings.request_timeout,
-    )
+    llm = _create_llm_client(settings)
     verify_llm_production_guard(llm)
 
     # Launch background orchestrator task
@@ -456,6 +478,8 @@ async def get_run(run_id: str) -> dict[str, Any]:
             "name": s.get("name"),
             "status": s.get("status", "pending"),
             "error": s.get("error"),
+            "error_code": s.get("error_code"),
+            "degradation_reason": s.get("degradation_reason"),
         }
         for s in raw_stages
     ]
@@ -533,6 +557,7 @@ async def approve_run_checkpoint(run_id: str) -> dict[str, str]:
                 {
                     "timestamp": approval["approved_at"],
                     "event": "human_approval",
+                    "role": "builder",
                     "data": {"reviewer": "human"},
                 }
             )
@@ -645,7 +670,7 @@ async def retry_run_from_stage(run_id: str, from_stage: str | None = None) -> di
             "max_optimizer_iterations": max_rounds,
         }
     )
-    llm = OllamaClient(base_url=settings.ollama_base_url, timeout=settings.request_timeout)
+    llm = _create_llm_client(settings)
     verify_llm_production_guard(llm)
 
     orchestrator = Orchestrator(
@@ -708,7 +733,7 @@ async def resume_run(run_id: str) -> dict[str, str]:
             "max_optimizer_iterations": max_rounds,
         }
     )
-    llm = OllamaClient(base_url=settings.ollama_base_url, timeout=settings.request_timeout)
+    llm = _create_llm_client(settings)
     verify_llm_production_guard(llm)
 
     orchestrator = Orchestrator(
@@ -985,10 +1010,7 @@ async def chat_with_agent(
     if runner_key not in _CHAT_RUNNERS:
         agent_def = AgentDefinition(**json.loads(agent_path.read_text(encoding="utf-8")))
         retriever = HybridRetriever.load(run_dir)
-        llm = OllamaClient(
-            base_url=settings.ollama_base_url,
-            timeout=settings.request_timeout,
-        )
+        llm = _create_llm_client(settings)
         verify_llm_production_guard(llm)
         run_config_path = run_dir / "run_config.json"
         run_config = (
@@ -997,11 +1019,14 @@ async def chat_with_agent(
             else {}
         )
         chat_model = run_config.get("builder_model", settings.default_model)
+        chat_model = run_config.get("chat_model", chat_model)
         runner = ChatRunner(
             definition=agent_def,
             retriever=retriever,
             client=llm,
             model=chat_model,
+            role_config=settings.role_config("chat"),
+            trace_dir=run_dir,
         )
         if session_file.exists():
             saved_records: list[dict[str, Any]] = []

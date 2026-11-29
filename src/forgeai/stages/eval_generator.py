@@ -33,6 +33,7 @@ from forgeai.core.models import EvalCase, Requirements
 from forgeai.ingest.loaders import LoadedDocument
 from forgeai.llm.base import LLMClient, Message, StageFailure
 from forgeai.llm.structured import structured_call
+from forgeai.llm.tracing import traced_complete, traced_embed
 from forgeai.settings import Settings
 
 if TYPE_CHECKING:
@@ -418,6 +419,10 @@ async def _check_chunk_supports_answer(
     source_file: str,
     client: LLMClient,
     model: str,
+    *,
+    temperature: float,
+    timeout: float,
+    run_dir: Path,
 ) -> bool | None:
     """Return None when the secondary support check cannot be trusted."""
     prompt_file = Path("prompts") / "eval_chunk_support.md"
@@ -428,9 +433,15 @@ async def _check_chunk_supports_answer(
         .replace("{{ chunk_text }}", chunk_text)
     )
     try:
-        resp = await client.complete(
+        resp = await traced_complete(
+            client,
+            [Message(role="user", content=prompt)],
             model=model,
-            messages=[Message(role="user", content=prompt)],
+            temperature=temperature,
+            timeout=timeout,
+            stage="eval_generator",
+            role="builder",
+            run_dir=run_dir,
             max_tokens=100,
         )
         m = re.search(r"\{.*?\}", resp.content, re.DOTALL)
@@ -448,6 +459,10 @@ async def _check_quote_necessity(
     quotes: dict[str, str],
     client: LLMClient,
     model: str,
+    *,
+    temperature: float,
+    timeout: float,
+    run_dir: Path,
 ) -> tuple[bool, str]:
     """Return (both_necessary, reason)."""
     prompt_file = Path("prompts") / "eval_quote_necessity.md"
@@ -459,9 +474,15 @@ async def _check_quote_necessity(
             .replace("{{ quote }}", quote)
         )
         try:
-            resp = await client.complete(
+            resp = await traced_complete(
+                client,
+                [Message(role="user", content=prompt)],
                 model=model,
-                messages=[Message(role="user", content=prompt)],
+                temperature=temperature,
+                timeout=timeout,
+                stage="eval_generator",
+                role="builder",
+                run_dir=run_dir,
                 max_tokens=100,
             )
             m = re.search(r"\{.*?\}", resp.content, re.DOTALL)
@@ -709,6 +730,8 @@ class EvalGeneratorStage:
         client: LLMClient,
         settings: Settings,
     ) -> EvalSet:
+        builder_role = settings.role_config("builder")
+        embed_role = settings.role_config("embed")
         eval_file = run_dir / "evalset.json"
         if eval_file.exists():
             try:
@@ -851,11 +874,14 @@ class EvalGeneratorStage:
                     Message(role="user", content=prompt),
                 ],
                 EvalGenLLMOutput,
-                model=settings.default_model,
+                model=builder_role.model,
                 stage=self.name,
                 run_dir=run_dir,
                 max_retries=0,
                 max_tokens=EVAL_GENERATION_MAX_TOKENS,
+                temperature=builder_role.temperature,
+                timeout=builder_role.timeout,
+                role="builder",
             )
 
         async def generate_initial_candidates(
@@ -997,7 +1023,14 @@ class EvalGeneratorStage:
                     cache_key = _normalize_text(question)
                     q_emb = question_embedding_cache.get(cache_key)
                     if q_emb is None:
-                        q_embs = await client.embed([question], model=settings.embed_model)
+                        q_embs = await traced_embed(
+                            client,
+                            [question],
+                            model=embed_role.model,
+                            timeout=embed_role.timeout,
+                            stage=self.name,
+                            run_dir=run_dir,
+                        )
                         q_emb = q_embs[0] if q_embs else None
                         if q_emb is not None:
                             question_embedding_cache[cache_key] = q_emb
@@ -1045,7 +1078,10 @@ class EvalGeneratorStage:
                                         chunk_text=r.chunk.text,
                                         source_file=r.chunk.source_file,
                                         client=client,
-                                        model=settings.default_model,
+                                        model=builder_role.model,
+                                        temperature=builder_role.temperature,
+                                        timeout=builder_role.timeout,
+                                        run_dir=run_dir,
                                     )
                                     if supports is None:
                                         reject(candidate, "out_of_scope_support_check_unavailable")
@@ -1172,7 +1208,10 @@ class EvalGeneratorStage:
                         question,
                         {slot.source_doc: quote_a, slot.source_doc_b: quote_b},
                         client,
-                        settings.default_model,
+                        builder_role.model,
+                        temperature=builder_role.temperature,
+                        timeout=builder_role.timeout,
+                        run_dir=run_dir,
                     )
                     if not necessary:
                         reject(candidate, f"two_document_not_necessary_{necessity_reason}")

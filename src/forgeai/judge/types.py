@@ -30,6 +30,7 @@ class JudgeCaseInput:
     actual_answer: str = ""
     citation_indices: list[int] = field(default_factory=list)  # indices into citations list
     out_of_scope: bool = False
+    is_adversarial: bool = False
     expected_tool_calls: list[str] = field(default_factory=list)
     actual_tool_calls: list[str] = field(default_factory=list)
 
