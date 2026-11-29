@@ -158,15 +158,13 @@ describe("02 Build Page", () => {
     renderBuild();
 
     await waitFor(() =>
-      expect(screen.getByRole("progressbar", { name: /token usage/i })).toHaveAttribute(
-        "aria-valuenow",
-        "36",
-      ),
+      expect(
+        screen.getByRole("progressbar", { name: /tokens used \(prompt \+ completion\)/i }),
+      ).toHaveAttribute("aria-valuenow", "36"),
     );
-    expect(screen.getByRole("progressbar", { name: /token usage/i })).toHaveAttribute(
-      "aria-valuemax",
-      "75000",
-    );
+    expect(
+      screen.getByRole("progressbar", { name: /tokens used \(prompt \+ completion\)/i }),
+    ).toHaveAttribute("aria-valuemax", "75000");
     expect(
       await screen.findByText("Human review off, checkpoint skipped."),
     ).toBeInTheDocument();

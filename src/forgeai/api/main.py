@@ -27,7 +27,7 @@ from sse_starlette.sse import EventSourceResponse
 
 from forgeai.core.models import AgentDefinition, Requirements, RunState
 from forgeai.llm.base import LLMClient, Message
-from forgeai.llm.budget import BudgetExhausted, BudgetedLLMClient
+from forgeai.llm.budget import BudgetedLLMClient, BudgetExhausted
 from forgeai.llm.factory import create_llm_client
 from forgeai.llm.guard import verify_llm_production_guard
 from forgeai.llm.ollama import OllamaClient

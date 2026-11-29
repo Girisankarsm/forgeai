@@ -9,4 +9,18 @@ describe("Meter", () => {
     expect(bar).toHaveAttribute("aria-valuenow", "500");
     expect(bar).toHaveAttribute("aria-valuemax", "1000");
   });
+
+  it("shows a clear state when the token budget is reached", () => {
+    render(
+      <Meter
+        label="Tokens Used (Prompt + Completion)"
+        value={500}
+        max={500}
+        budgetReached
+      />,
+    );
+
+    expect(screen.getByRole("status")).toHaveTextContent("BUDGET REACHED");
+    expect(screen.getByText("500/500")).toBeInTheDocument();
+  });
 });

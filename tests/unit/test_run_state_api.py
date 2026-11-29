@@ -263,6 +263,48 @@ def test_run_state_returns_persisted_budget_and_intake_metadata(
     assert data["intake_answers"] == {"q1": "Answer one.", "q2": "Answer two."}
 
 
+def test_run_state_exposes_budget_exhaustion_details(
+    client: TestClient, tmp_path: Path, monkeypatch
+):
+    run_id = "test_run_budget_exhausted"
+    run_dir = tmp_path / run_id
+    run_dir.mkdir()
+    (run_dir / "run_state.json").write_text(
+        json.dumps(
+            {
+                "run_id": run_id,
+                "status": "completed_with_warnings",
+                "budget_tokens": 1000,
+                "budget_exhausted": True,
+                "budget_exhausted_stage": "generator",
+                "completion_reason": "budget_exhausted",
+                "total_prompt_tokens": 700,
+                "total_completion_tokens": 300,
+                "stages": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    (run_dir / "run_config.json").write_text(
+        json.dumps({"budget_tokens": 1000}),
+        encoding="utf-8",
+    )
+    from forgeai.api import main as api_main
+
+    monkeypatch.setattr(api_main, "_run_path", lambda _: run_dir)
+    monkeypatch.setattr(api_main, "get_settings", lambda: Settings(runs_dir=tmp_path))
+
+    response = client.get(f"/api/runs/{run_id}")
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["status"] == "completed_with_warnings"
+    assert data["budget_exhausted"] is True
+    assert data["budget_exhausted_stage"] == "generator"
+    assert data["completion_reason"] == "budget_exhausted"
+    assert data["tokens_used"] == 1000
+
+
 def test_scorecard_maps_historical_optimizer_category(
     client: TestClient, tmp_path: Path, monkeypatch
 ):

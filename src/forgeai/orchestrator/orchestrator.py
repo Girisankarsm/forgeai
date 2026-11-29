@@ -36,7 +36,7 @@ from forgeai.ingest.chunking import chunk_documents
 from forgeai.ingest.loaders import load_directory
 from forgeai.judge.types import JudgeCaseInput, JudgeCitation
 from forgeai.llm.base import LLMClient
-from forgeai.llm.budget import BudgetExhausted, BudgetedLLMClient
+from forgeai.llm.budget import BudgetedLLMClient, BudgetExhausted
 from forgeai.optimizer.loop import run_optimizer
 from forgeai.orchestrator.reporter import generate_markdown_report
 from forgeai.retrieval.hybrid import HybridRetriever

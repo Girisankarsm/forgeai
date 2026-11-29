@@ -467,6 +467,46 @@ async def test_optimizer_retries_a_different_patch_after_no_improvement(tmp_path
 
 
 @pytest.mark.asyncio
+async def test_optimizer_stops_when_positive_score_gain_is_below_threshold(tmp_path):
+    failing_cases = [
+        JudgeCaseInput(
+            case_id=f"case-{index}",
+            question="What is leave entitlement?",
+            expected_answer="Employees receive 24 working days of annual leave.",
+            actual_answer="I do not know.",
+            citation_indices=[],
+        )
+        for index in range(2)
+    ]
+
+    async def evaluate(_candidate):
+        improved = replace(
+            failing_cases[0],
+            actual_answer="Employees receive 24 working days of annual leave.",
+        )
+        return [improved, failing_cases[1]], {case.case_id: [] for case in failing_cases}
+
+    _, changelog = await run_optimizer(
+        agent=_agent(),
+        cases=failing_cases,
+        citations_per_case={case.case_id: [] for case in failing_cases},
+        llm=FakeLLMClient(),
+        output_dir=tmp_path,
+        use_llm_rubric=False,
+        max_iterations=3,
+        improvement_threshold=0.6,
+        agent_evaluator=evaluate,
+    )
+
+    assert len(changelog) == 1
+    assert changelog[0].kept
+    assert changelog[0].score_after > changelog[0].score_before
+    assert "below the 0.6000 threshold" in changelog[0].iteration_warning
+    status = json.loads((tmp_path / "optimizer_status.json").read_text(encoding="utf-8"))
+    assert status["stop_reason"] == "score_gain_below_threshold"
+
+
+@pytest.mark.asyncio
 async def test_optimizer_logs_failure_when_no_patch_is_available(tmp_path):
     agent = _agent()
     data = agent.model_dump()

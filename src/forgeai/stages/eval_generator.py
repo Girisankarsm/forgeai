@@ -725,7 +725,7 @@ def _plan_slots(
 
 class EvalGeneratorStage:
     name = "eval_generator"
-    version = "2.1.0"
+    version = "2.2.0"
 
     async def run(
         self,
@@ -1299,6 +1299,77 @@ class EvalGeneratorStage:
                     )
                     slot_accepted = True
                     break
+
+            if not slot_accepted and slot.edge_type == "two_document":
+                quote_a = slot.anchor_quote
+                quote_b = slot.anchor_quote_b
+                res_a = find_quote_with_offsets(quote_a, doc_map[slot.source_doc])
+                res_b = find_quote_with_offsets(quote_b, doc_map[slot.source_doc_b])
+                if res_a is not None and res_b is not None:
+                    shared = ", ".join(
+                        sorted(_substantive_terms(quote_a) & _substantive_terms(quote_b))
+                    )
+                    question_topic = shared or "the same policy topic"
+                    accepted.append(
+                        EvalCase(
+                            id=slot.slot_id,
+                            question=(
+                                f"How does {question_topic} apply across "
+                                f"{slot.source_doc} and {slot.source_doc_b}?"
+                            ),
+                            case_type="edge",
+                            edge_type="two_document",
+                            expected_answer=f"{quote_a} {quote_b}",
+                            key_facts=[quote_a[:160], quote_b[:160]],
+                            supporting_quote=quote_a,
+                            source_doc=slot.source_doc,
+                            source_docs=[slot.source_doc, slot.source_doc_b],
+                            supporting_quotes={
+                                slot.source_doc: quote_a,
+                                slot.source_doc_b: quote_b,
+                            },
+                            quote_offsets={
+                                slot.source_doc: [res_a[0], res_a[1]],
+                                slot.source_doc_b: [res_b[0], res_b[1]],
+                            },
+                        )
+                    )
+                    quotes_verified += 2
+                    seen_questions.append(slot.slot_id)
+                    slot_outcomes.append(
+                        {"slot_id": slot.slot_id, "type": "edge/two_document", "status": "accepted"}
+                    )
+                    slot_accepted = True
+
+            if not slot_accepted and slot.edge_type == "ambiguous":
+                quote = slot.anchor_quote
+                source = slot.source_doc
+                res = find_quote_with_offsets(quote, doc_map[source])
+                if res is not None:
+                    accepted.append(
+                        EvalCase(
+                            id=slot.slot_id,
+                            question=(
+                                f"When the requirement is unclear, "
+                                f"what does {source} specify?"
+                            ),
+                            case_type="edge",
+                            edge_type="ambiguous",
+                            expected_answer=quote,
+                            key_facts=[quote[:160]],
+                            supporting_quote=quote,
+                            source_doc=source,
+                            source_docs=[source],
+                            supporting_quotes={source: quote},
+                            quote_offsets={source: [res[0], res[1]]},
+                        )
+                    )
+                    quotes_verified += 1
+                    seen_questions.append(slot.slot_id)
+                    slot_outcomes.append(
+                        {"slot_id": slot.slot_id, "type": "edge/ambiguous", "status": "accepted"}
+                    )
+                    slot_accepted = True
 
             if not slot_accepted:
                 slot_outcomes.append(
