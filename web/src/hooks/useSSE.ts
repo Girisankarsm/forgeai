@@ -79,6 +79,7 @@ export function useSSE(runId: string | null) {
   const [connected, setConnected] = useState(false);
   // Expose canonical status string and failure details from the API
   const [runStatus, setRunStatus] = useState<string>("pending");
+  const [budgetExhausted, setBudgetExhausted] = useState(false);
   const [failedStage, setFailedStage] = useState<string | null>(null);
   const [failedReasonCode, setFailedReasonCode] = useState<string | null>(null);
   const [failedReason, setFailedReason] = useState<string | null>(null);
@@ -95,6 +96,7 @@ export function useSSE(runId: string | null) {
     if (!runId) return;
 
     setMeter((previous) => ({ ...previous, tokensBudget: null }));
+    setBudgetExhausted(false);
     const es = new EventSource(`${API_BASE}/runs/${runId}/events`);
     eventSourceRef.current = es;
 
@@ -141,6 +143,7 @@ export function useSSE(runId: string | null) {
         "interrupted",
       ].includes(status);
       setRunStatus(status);
+      setBudgetExhausted(payload.budget_exhausted === true);
       setFailed(status === "failed");
       setCompleted(status === "completed" || status === "completed_with_warnings");
       setAgentName(typeof payload.agent_name === "string" ? payload.agent_name : null);
@@ -392,6 +395,9 @@ export function useSSE(runId: string | null) {
     es.addEventListener("run_finished", handleFinished);
     es.addEventListener("run_cancelled", handleFinished);
     es.addEventListener("complete", handleFinished);
+    es.addEventListener("budget_reached", () => {
+      setBudgetExhausted(true);
+    });
 
     return () => {
       window.clearInterval(statusTimer);
@@ -408,6 +414,7 @@ export function useSSE(runId: string | null) {
     failed,
     connected,
     runStatus,
+    budgetExhausted,
     failedStage,
     failedReasonCode,
     failedReason,

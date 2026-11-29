@@ -149,6 +149,7 @@ export default function Build() {
     failed,
     connected,
     runStatus,
+    budgetExhausted,
     failedStage,
     failedReasonCode,
     failedReason,
@@ -566,10 +567,11 @@ export default function Build() {
               <span className="font-mono text-11 text-ink-soft">Loading run token budget…</span>
             ) : (
               <Meter
-                label="Token Usage"
+                label="Tokens Used (Prompt + Completion)"
                 value={traceTotals ? traceTotals.tokensUsed : meter.tokensUsed}
                 max={meter.tokensBudget}
                 warnThreshold={meter.tokensBudget * 0.85}
+                budgetReached={budgetExhausted}
               />
             )}
 
