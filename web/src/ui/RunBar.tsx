@@ -28,12 +28,9 @@ export default function RunBar() {
 
   const executeClose = () => {
     if (!activeRunId) return;
-    const remainingCount = pinnedRuns.filter((p) => p.runId !== activeRunId).length;
     closeRun(activeRunId);
     setConfirmingClose(false);
-    if (remainingCount === 0) {
-      navigate("/brief");
-    }
+    navigate("/brief");
   };
 
   const handleSwitchRun = (targetRunId: string) => {
@@ -102,7 +99,7 @@ export default function RunBar() {
       {/* Pinned tabs & Active Run Identity */}
       <div className="flex items-center gap-3 flex-wrap">
         {/* Pinned run tabs */}
-        {pinnedRuns.length > 1 && (
+        {pinnedRuns.length > (activeRunId ? 1 : 0) && (
           <div className="flex items-center gap-1 pr-3 border-r border-ink/20">
             {pinnedRuns.map((p) => {
               const isActive = p.runId === activeRunId;
@@ -124,38 +121,42 @@ export default function RunBar() {
           </div>
         )}
 
-        {/* Current Active Run details */}
-        <div className="flex items-center gap-2">
-          <span className="font-bold text-ink tracking-wider">
-            RUN: <span className="text-[#C23B00]">{activeRunId}</span>
-          </span>
-          {activeRunMeta?.agentName && (
-            <span className="text-ink-soft hidden sm:inline">
-              · {activeRunMeta.agentName}
-            </span>
-          )}
-        </div>
+        {activeRunId && (
+          <>
+            <div className="flex items-center gap-2">
+              <span className="font-bold text-ink tracking-wider">
+                RUN: <span className="text-[#C23B00]">{activeRunId}</span>
+              </span>
+              {activeRunMeta?.agentName && (
+                <span className="text-ink-soft hidden sm:inline">
+                  · {activeRunMeta.agentName}
+                </span>
+              )}
+            </div>
 
-        {/* Status */}
-        {getStatusBadge()}
+            {getStatusBadge()}
 
-        {/* Score if present */}
-        {activeRunMeta?.score !== undefined && (
-          <span
-            className="inline-flex items-center px-2 py-0.5 text-10 font-bold border border-ink bg-paper"
-            title={activeRunMeta.score >= 0.95 ? "Suspiciously perfect: eval set may be small or easy" : undefined}
-          >
-            SCORE: {(activeRunMeta.score * 100).toFixed(1)}%
-          </span>
+            {activeRunMeta?.score !== undefined && (
+              <span
+                className="inline-flex items-center px-2 py-0.5 text-10 font-bold border border-ink bg-paper"
+                title={
+                  activeRunMeta.score >= 0.95
+                    ? "Suspiciously perfect: eval set may be small or easy"
+                    : undefined
+                }
+              >
+                SCORE: {(activeRunMeta.score * 100).toFixed(1)}%
+              </span>
+            )}
+
+            <SourceBadge source="live" runId={activeRunId} />
+          </>
         )}
-
-        {/* Source Badge */}
-        <SourceBadge source="live" runId={activeRunId || undefined} />
       </div>
 
       {/* Right Actions: Close Run */}
       <div className="flex items-center gap-2">
-        {confirmingClose ? (
+        {activeRunId && confirmingClose ? (
           <div className="flex items-center gap-2 bg-rose-50 border border-rose-600 px-2 py-1">
             <span className="text-11 text-rose-800 font-bold">Close active run?</span>
             <button
@@ -171,7 +172,7 @@ export default function RunBar() {
               Cancel
             </button>
           </div>
-        ) : (
+        ) : activeRunId ? (
           <Button
             variant="secondary"
             onClick={handleClose}
@@ -180,7 +181,7 @@ export default function RunBar() {
           >
             Close Run ✕
           </Button>
-        )}
+        ) : null}
       </div>
     </div>
   );

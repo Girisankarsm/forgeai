@@ -22,6 +22,7 @@ export interface RunContextValue {
 
 const STORAGE_KEY_ACTIVE = "forge.activeRun";
 const STORAGE_KEY_PINNED = "forge.pinnedRuns";
+export const STORAGE_KEY_PENDING_INTAKE = "forgeai.pendingIntakeRun";
 const MAX_PINNED = 5;
 
 function safeGetStorage<T>(key: string, fallback: T): T {
@@ -123,16 +124,18 @@ export function RunProvider({ children }: { children: React.ReactNode }) {
       setPinnedRuns(filtered);
 
       if (activeRunId === runIdToClose) {
-        const nextActive = filtered.length > 0 ? filtered[0].runId : null;
-        setActiveRunIdState(nextActive);
-        if (nextActive) {
-          safeSetStorage(STORAGE_KEY_ACTIVE, { runId: nextActive, openedAt: Date.now() });
-        } else {
-          try {
-            window.localStorage?.removeItem(STORAGE_KEY_ACTIVE);
-          } catch {
-            // ignore
+        setActiveRunIdState(null);
+        try {
+          window.localStorage?.removeItem(STORAGE_KEY_ACTIVE);
+        } catch {
+          // Storage may be unavailable in restricted browser contexts.
+        }
+        try {
+          if (window.sessionStorage?.getItem(STORAGE_KEY_PENDING_INTAKE) === runIdToClose) {
+            window.sessionStorage.removeItem(STORAGE_KEY_PENDING_INTAKE);
           }
+        } catch {
+          // Session storage may be unavailable in restricted browser contexts.
         }
       }
       return true;

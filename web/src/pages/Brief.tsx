@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState, useId } from "react";
 import { useNavigate } from "react-router-dom";
 import { API_BASE, getBuildConfig, startBuild } from "../api/client";
+import { STORAGE_KEY_PENDING_INTAKE } from "../context/RunContext";
 import Button from "../ui/Button";
 import Dropzone, { DroppedFile } from "../ui/Dropzone";
 import Field from "../ui/Field";
@@ -37,7 +38,6 @@ interface IntakeQuestion {
   default: string;
 }
 
-const PENDING_INTAKE_KEY = "forgeai.pendingIntakeRun";
 
 function readFileBytes(file: File): Promise<Uint8Array> {
   return new Promise((resolve, reject) => {
@@ -105,7 +105,7 @@ export default function Brief() {
   }, []);
 
   useEffect(() => {
-    const pendingRunId = window.sessionStorage.getItem(PENDING_INTAKE_KEY);
+    const pendingRunId = window.sessionStorage.getItem(STORAGE_KEY_PENDING_INTAKE);
     if (!pendingRunId) return;
     const controller = new AbortController();
     fetch(`${API_BASE}/runs/${encodeURIComponent(pendingRunId)}/intake`, {
@@ -141,7 +141,7 @@ export default function Brief() {
       })
       .catch(() => {
         if (!controller.signal.aborted) {
-          window.sessionStorage.removeItem(PENDING_INTAKE_KEY);
+          window.sessionStorage.removeItem(STORAGE_KEY_PENDING_INTAKE);
         }
       });
     return () => controller.abort();
@@ -283,7 +283,7 @@ export default function Brief() {
           typeof question.default === "string",
       ).slice(0, 5);
       const runId = result.run_id;
-      window.sessionStorage.setItem(PENDING_INTAKE_KEY, runId);
+      window.sessionStorage.setItem(STORAGE_KEY_PENDING_INTAKE, runId);
       setIntakeRunId(runId);
       setIntakeQuestions(questions);
       setIntakeAnswers(
@@ -331,7 +331,7 @@ export default function Brief() {
     if (typeof result !== "object" || result === null || !("run_id" in result)) {
       throw new Error("The server returned an invalid run response.");
     }
-    window.sessionStorage.removeItem(PENDING_INTAKE_KEY);
+    window.sessionStorage.removeItem(STORAGE_KEY_PENDING_INTAKE);
     navigate(`/build/${runId}`);
   };
 

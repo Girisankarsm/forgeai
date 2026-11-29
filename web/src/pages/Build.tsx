@@ -23,6 +23,7 @@ interface RequirementsSummary {
 
 interface StageTelemetry {
   durationMs: number;
+  durationKnown: boolean;
   tokensUsed: number;
 }
 
@@ -45,7 +46,17 @@ function summarizeTrace(value: unknown): TraceTelemetry {
 
   for (const event of events) {
     const data = isJsonObject(event.data) ? event.data : {};
-    const timestamp = jsonNumber(event.timestamp, jsonNumber(event.ts, 0));
+    const timestamp = [
+      event.timestamp,
+      event.ts,
+      data.timestamp,
+      data.ts,
+      event.started_at,
+      data.started_at,
+    ].find(
+      (value): value is number =>
+        typeof value === "number" && Number.isFinite(value) && value > 0,
+    ) ?? 0;
     if (timestamp > 0) {
       firstTimestamp = Math.min(firstTimestamp, timestamp);
       lastTimestamp = Math.max(lastTimestamp, timestamp);
@@ -81,21 +92,34 @@ function summarizeTrace(value: unknown): TraceTelemetry {
       tokensUsed += callTokens;
       latencyMs += callLatency;
       if (stage && (callTokens > 0 || callLatency > 0)) {
-        const current = stages[stage] ?? { durationMs: 0, tokensUsed: 0 };
+        const current = stages[stage] ?? {
+          durationMs: 0,
+          durationKnown: false,
+          tokensUsed: 0,
+        };
         stages[stage] = { ...current, tokensUsed: current.tokensUsed + callTokens };
       }
     }
   }
 
   for (const [stage, durationMs] of stageDurations) {
-    const current = stages[stage] ?? { durationMs: 0, tokensUsed: 0 };
-    stages[stage] = { ...current, durationMs };
+    const current = stages[stage] ?? {
+      durationMs: 0,
+      durationKnown: false,
+      tokensUsed: 0,
+    };
+    stages[stage] = { ...current, durationMs, durationKnown: true };
   }
   for (const { stage, timestamp } of starts.values()) {
-    const current = stages[stage] ?? { durationMs: 0, tokensUsed: 0 };
+    const current = stages[stage] ?? {
+      durationMs: 0,
+      durationKnown: false,
+      tokensUsed: 0,
+    };
     stages[stage] = {
       ...current,
       durationMs: current.durationMs + Math.max(0, Date.now() - timestamp * 1000),
+      durationKnown: true,
     };
   }
 
@@ -553,7 +577,10 @@ export default function Build() {
                   >
                     <span className="text-ink-soft">{stage}</span>
                     <span className="font-bold text-ink">
-                      {(metrics.durationMs / 1000).toFixed(1)}s · {metrics.tokensUsed} tokens
+                      {metrics.durationKnown
+                        ? `${(metrics.durationMs / 1000).toFixed(1)}s`
+                        : "-"}{" "}
+                      · {metrics.tokensUsed} tokens
                     </span>
                   </div>
                 ))}

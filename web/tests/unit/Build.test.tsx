@@ -184,6 +184,41 @@ describe("02 Build Page", () => {
     expect(screen.getByText("judge").parentElement).toHaveTextContent(/2\.0s · 16 tokens/);
   });
 
+  it("shows a dash when a stage has no valid start timestamp", async () => {
+    const trace = [
+      { timestamp: 0, event: "stage_started", data: { stage: "optimizer", started_at: 0 } },
+      {
+        stage: "optimizer",
+        prompt_tokens: 12,
+        completion_tokens: 8,
+      },
+    ];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL) =>
+        Promise.resolve(
+          new Response(
+            JSON.stringify(
+              String(input).endsWith("/trace")
+                ? trace
+                : {
+                    status: "running",
+                    stages: [{ name: "optimizer", status: "running" }],
+                  },
+            ),
+            { status: 200 },
+          ),
+        ),
+      ),
+    );
+    renderBuild();
+
+    await waitFor(() => {
+      expect(screen.getByText("optimizer").parentElement).toHaveTextContent("- · 20 tokens");
+    });
+    expect(screen.getByText("optimizer").parentElement).not.toHaveTextContent(/\\d{6,}\\.\\d+s/);
+  });
+
   it("clears a replayed stage error when a retry starts", async () => {
     let status = "failed";
     vi.stubGlobal(

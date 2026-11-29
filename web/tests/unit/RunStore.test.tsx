@@ -84,7 +84,7 @@ describe("Run Store & Active Run Context", () => {
     expect(result.current.pinnedRuns[0].runId).toBe("run_6");
   });
 
-  it("closes active run and falls back to next pinned run or null", () => {
+  it("closes active run and clears selection even when other runs remain pinned", () => {
     const { result } = renderHook(() => useActiveRun(), { wrapper });
 
     act(() => {
@@ -98,15 +98,23 @@ describe("Run Store & Active Run Context", () => {
       result.current.closeRun("run_b");
     });
 
-    // Should switch to previous pinned run_a
-    expect(result.current.activeRunId).toBe("run_a");
+    expect(result.current.activeRunId).toBeNull();
+    expect(result.current.pinnedRuns.map((run) => run.runId)).toEqual(["run_a"]);
+    expect(window.localStorage.getItem("forge.activeRun")).toBeNull();
+  });
+
+  it("clears a matching pending-intake session key when closing its run", () => {
+    window.sessionStorage.setItem("forgeai.pendingIntakeRun", "run_stale");
+    const { result } = renderHook(() => useActiveRun(), { wrapper });
 
     act(() => {
-      result.current.closeRun("run_a");
+      result.current.setActiveRunId("run_stale");
+    });
+    act(() => {
+      result.current.closeRun("run_stale");
     });
 
-    // Should clear active run when no pinned runs remain
-    expect(result.current.activeRunId).toBeNull();
+    expect(window.sessionStorage.getItem("forgeai.pendingIntakeRun")).toBeNull();
     expect(window.localStorage.getItem("forge.activeRun")).toBeNull();
   });
 });
