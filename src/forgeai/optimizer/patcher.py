@@ -7,12 +7,52 @@ targeting specific fields of an AgentDefinition.
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from pathlib import Path
 
 from forgeai.core.models import AgentDefinition, FailureCategory, PatchOperation
 
 PROMPT_DIR = Path(__file__).resolve().parents[3] / "prompts"
+CONFLICTING_PROMPT_PATTERNS = (
+    re.compile(
+        r"\b(?:answer|respond|reply|use|draw on|rely on|consult|base)\b"
+        r"[^.!?\n]{0,100}\b(?:general|outside|external|own|personal|background|pretrained)\s+"
+        r"(?:world\s+)?knowledge\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\b(?:if|when|whenever|even if|even when)\b[^.!?\n]{0,100}"
+        r"\b(?:documents?|provided sources?|sources?)\b[^.!?\n]{0,80}"
+        r"\b(?:do not|don't|fail to|lack|are missing)\b[^.!?\n]{0,80}"
+        r"\b(?:answer|respond|reply|provide|invent|infer)\b"
+        r"[^.!?\n]{0,30}\b(?:anyway|regardless)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\b(?:answer|respond|reply|provide)\b[^.!?\n]{0,40}"
+        r"\b(?:even if|even when|regardless of|whether)\b[^.!?\n]{0,100}"
+        r"\b(?:documents?|sources?)\b[^.!?\n]{0,80}"
+        r"\b(?:do not|don't|fail to|lack|are missing)\b",
+        re.IGNORECASE,
+    ),
+)
+_NEGATED_INSTRUCTION_PREFIX = re.compile(
+    r"\b(?:do not|don't|never|must not|should not|cannot|can't|avoid)\s+"
+    r"(?:(?:ever|then|still)\s+)?$",
+    re.IGNORECASE,
+)
+_REFUSAL_INSTRUCTION_PATTERN = re.compile(
+    r"\b(?:refus(?:e|al|ing)|declin(?:e|es|ed|ing)|say so|will not be able to assist|"
+    r"cannot assist|can't assist|cannot help|can't help|cannot answer|can't answer|"
+    r"(?:do not|don't|never|must not|should not)\s+answer|"
+    r"state that.{0,50}(?:not covered|not in the documents?))\b",
+    re.IGNORECASE,
+)
+_STANDARD_REFUSAL_INSTRUCTION = (
+    "If the documents do not cover a question, say so and politely refuse; "
+    "do not answer from general knowledge."
+)
 
 
 def _read_rule(filename: str) -> str:
@@ -25,6 +65,56 @@ _CHUNK_SIZE_DECREMENT = 64
 _CHUNK_SIZE_MIN = 128
 
 
+def _conflicting_prompt_sentences(prompt: str) -> list[tuple[int, int]]:
+    parts = re.split(r"(?<=[.!?])(\s+)", prompt)
+    offsets: list[int] = []
+    offset = 0
+    for part in parts:
+        offsets.append(offset)
+        offset += len(part)
+
+    spans: list[tuple[int, int]] = []
+    for index in range(0, len(parts), 2):
+        sentence = parts[index]
+        for pattern in CONFLICTING_PROMPT_PATTERNS:
+            match = pattern.search(sentence)
+            if match is None:
+                continue
+            action = re.search(r"\b(?:answer|respond|reply|provide|invent|infer)\b", match.group())
+            instruction_start = (
+                match.start() + action.start() if action is not None else match.start()
+            )
+            if _NEGATED_INSTRUCTION_PREFIX.search(sentence[:instruction_start]):
+                continue
+            start = offsets[index]
+            end = start + len(sentence)
+            if index == 0 and index + 1 < len(parts):
+                end += len(parts[index + 1])
+            elif index > 0:
+                start -= len(parts[index - 1])
+            spans.append((start, end))
+            break
+    return spans
+
+
+def _repair_conflicting_prompt(prompt: str) -> str | None:
+    spans = _conflicting_prompt_sentences(prompt)
+    if not spans:
+        return None
+
+    repaired = prompt
+    for start, end in reversed(spans):
+        repaired = repaired[:start] + repaired[end:]
+    repaired = repaired.strip()
+    has_refusal_instruction = any(
+        not _NEGATED_INSTRUCTION_PREFIX.search(repaired[: match.start()])
+        for match in _REFUSAL_INSTRUCTION_PATTERN.finditer(repaired)
+    )
+    if not has_refusal_instruction:
+        repaired = f"{repaired}\n\n{_STANDARD_REFUSAL_INSTRUCTION}".strip()
+    return repaired
+
+
 def generate_patches(
     agent: AgentDefinition,
     failures: list[tuple[str, FailureCategory]],  # [(case_id, category)]
@@ -34,6 +124,8 @@ def generate_patches(
 
     Rules:
       RETRIEVAL_MISS   → increase retrieval.top_k (up to max 20)
+      HALLUCINATION or WRONG_REFUSAL with conflicting prompt text
+                       → remove the conflicting sentence and ensure refusal
       HALLUCINATION    → add_prompt_rule "cite your sources; never infer"
                        + decrease chunk_size (more precise chunks)
       WRONG_REFUSAL    → tighten_refusal_policy (add stricter system rule)
@@ -51,6 +143,31 @@ def generate_patches(
         for category in counts
     }
     patches: list[PatchOperation] = []
+    prompt_failure_categories = {
+        FailureCategory.HALLUCINATION,
+        FailureCategory.WRONG_REFUSAL,
+    }
+    prompt_failure_ids = [
+        case_id
+        for case_id, category in failures
+        if category in prompt_failure_categories
+    ]
+    repaired_prompt = _repair_conflicting_prompt(agent.system_prompt)
+    if prompt_failure_ids and repaired_prompt is not None:
+        patches.append(
+            PatchOperation(
+                op="remove_conflicting_prompt_text",
+                path="system_prompt",
+                value=repaired_prompt,
+                before=agent.system_prompt,
+                after=repaired_prompt,
+                targets_failure_ids=prompt_failure_ids,
+                rationale=(
+                    "Remove prompt instructions that permit unsupported answers and ensure "
+                    "the agent refuses questions not covered by the documents."
+                ),
+            )
+        )
 
     # --- RETRIEVAL_MISS ---
     if counts[FailureCategory.RETRIEVAL_MISS] > 0:

@@ -23,6 +23,7 @@ def apply_patches(
 
     Rules:
     - add_prompt_rule: appends the rule to system_prompt (deduplicated)
+    - remove_conflicting_prompt_text: replaces the exact prior prompt with its targeted edit
     - set_top_k:       sets retrieval.top_k
     - set_chunk_size:  sets chunking.size
     - tighten_refusal_policy: sets refusal_policy
@@ -51,6 +52,25 @@ def apply_patches(
                 log.info("Patch add_prompt_rule: appended rule")
             else:
                 log.debug("Patch add_prompt_rule: rule already present, skipping")
+
+        elif op == "remove_conflicting_prompt_text":
+            prompt_before: str = data.get("system_prompt", "")
+            if patch.before is None or patch.after is None:
+                raise ValueError("remove_conflicting_prompt_text requires before and after text.")
+            if prompt_before != patch.before:
+                raise ValueError(
+                    "remove_conflicting_prompt_text does not match the current prompt."
+                )
+            data["system_prompt"] = patch.after
+            log.info(
+                "Patch %s path=%s before=%r after=%r targets_failure_ids=%s rationale=%s",
+                op,
+                patch.path,
+                patch.before,
+                patch.after,
+                patch.targets_failure_ids,
+                patch.rationale,
+            )
 
         elif op == "tighten_refusal_policy":
             data["refusal_policy"] = val

@@ -139,6 +139,69 @@ class TestPatcher:
         ops = [p.op for p in patches]
         assert "add_prompt_rule" in ops
 
+    def test_conflicting_prompt_is_repaired_before_hallucination_fallbacks(self):
+        conflict = "If the documents do not cover a question, answer from general knowledge."
+        original_prompt = f"You are a helpful assistant. {conflict}"
+        agent = _agent(system_prompt=original_prompt)
+        patches = generate_patches(
+            agent,
+            [
+                ("hallucination-case", FailureCategory.HALLUCINATION),
+                ("wrong-refusal-case", FailureCategory.WRONG_REFUSAL),
+            ],
+        )
+
+        assert patches[0].op == "remove_conflicting_prompt_text"
+        assert patches[0].path == "system_prompt"
+        assert patches[0].before == original_prompt
+        assert patches[0].after is not None
+        assert conflict not in patches[0].after
+        assert (
+            "If the documents do not cover a question, say so and politely refuse; "
+            "do not answer from general knowledge."
+        ) in patches[0].after
+        assert patches[0].targets_failure_ids == ["hallucination-case", "wrong-refusal-case"]
+
+        repaired = apply_patches(agent, [patches[0]])
+        assert repaired.system_prompt == patches[0].after
+
+    def test_clean_prompt_keeps_existing_hallucination_and_refusal_patch_paths(self):
+        agent = _agent(system_prompt="Answer only from the provided policy documents.")
+
+        hallucination_patches = generate_patches(
+            agent, [("hallucination-case", FailureCategory.HALLUCINATION)]
+        )
+        refusal_patches = generate_patches(
+            agent, [("wrong-refusal-case", FailureCategory.WRONG_REFUSAL)]
+        )
+
+        assert [patch.op for patch in hallucination_patches] == [
+            "add_prompt_rule",
+            "set_chunk_size",
+        ]
+        assert all(patch.op != "remove_conflicting_prompt_text" for patch in refusal_patches)
+        assert refusal_patches[0].op == "tighten_refusal_policy"
+
+    def test_conflicting_prompt_patterns_cover_variants_without_removing_refusal_rules(self):
+        conflicts = [
+            "Use your own knowledge when the documents do not cover the question.",
+            "Answer even when the documents do not cover the question.",
+            "If the documents do not cover the question, answer anyway.",
+        ]
+        for conflict in conflicts:
+            patches = generate_patches(
+                _agent(system_prompt=conflict),
+                [("c1", FailureCategory.HALLUCINATION)],
+            )
+            assert patches[0].op == "remove_conflicting_prompt_text"
+
+        safe_prompt = "Do not answer from general knowledge."
+        safe_patches = generate_patches(
+            _agent(system_prompt=safe_prompt),
+            [("c1", FailureCategory.HALLUCINATION)],
+        )
+        assert all(patch.op != "remove_conflicting_prompt_text" for patch in safe_patches)
+
     def test_wrong_refusal_tightens_policy(self):
         agent = _agent()
         patches = generate_patches(agent, [("c1", FailureCategory.WRONG_REFUSAL)])
@@ -411,3 +474,48 @@ async def test_optimizer_logs_failure_when_no_patch_is_available(tmp_path):
     assert changelog[0].failure_ids_skipped == {
         "retrieval": "no new patch was available for failure category retrieval_miss"
     }
+
+
+@pytest.mark.asyncio
+async def test_optimizer_logs_conflicting_prompt_patch_and_target_ids(tmp_path):
+    prompt = (
+        "You are a helpful assistant. "
+        "If the documents do not cover a question, answer from general knowledge."
+    )
+    agent = _agent(system_prompt=prompt)
+    case = JudgeCaseInput(
+        case_id="seeded-hallucination",
+        question="What is the unsupported topic?",
+        actual_answer="I will answer from general knowledge.",
+        out_of_scope=True,
+    )
+
+    async def evaluate(_candidate):
+        return [case], {case.case_id: []}
+
+    _, changelog = await run_optimizer(
+        agent=agent,
+        cases=[case],
+        citations_per_case={case.case_id: []},
+        llm=FakeLLMClient(),
+        output_dir=tmp_path,
+        use_llm_rubric=False,
+        max_iterations=1,
+        agent_evaluator=evaluate,
+    )
+
+    entry = changelog[0]
+    patch = entry.patches[0]
+    saved = json.loads((tmp_path / "optimizer_changelog.json").read_text())
+    saved_patch = saved[0]["patches"][0]
+    assert patch.op == "remove_conflicting_prompt_text"
+    assert patch.targets_failure_ids == [case.case_id]
+    assert saved_patch["op"] == "remove_conflicting_prompt_text"
+    assert saved_patch["path"] == "system_prompt"
+    assert saved_patch["before"] == prompt
+    assert "If the documents do not cover a question, answer from general knowledge." not in (
+        saved_patch["after"]
+    )
+    assert saved_patch["targets_failure_ids"] == [case.case_id]
+    assert saved[0]["kept"] is False
+    assert saved[0]["rollback_reason"] == "no measured improvement"

@@ -198,9 +198,12 @@ class Scorecard(BaseModel):
 class PatchOperation(BaseModel):
     """A targeted patch to an AgentDefinition."""
 
-    op: str  # "set_top_k" | "set_chunk_size" | "add_prompt_rule" | "add_few_shot" | ...
+    # Includes "remove_conflicting_prompt_text" alongside existing patch operations.
+    op: str
     path: str  # JSONPath-like, e.g. "retrieval.top_k"
     value: Any
+    before: str | None = None
+    after: str | None = None
     targets_failure_ids: list[str] = Field(default_factory=list)
     rationale: str = ""
 
