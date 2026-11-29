@@ -78,3 +78,23 @@ Each case score combines **60% Deterministic checks** (citation grounding, tool 
 
 - To chat with this agent: `forge chat runs/demo_b_ship/agent_final.json`
 - To inspect run artifacts: `ls -la runs/demo_b_ship`
+
+## Manual notes (added after the run)
+
+- Of 24 accepted evaluation cases, only 20 were scored.
+- Evaluation coverage quotas were missed: edge cases 1/6, two-document cases
+  0/3, ambiguous cases 0/2, and tool-needed cases 1/3. The adversarial quota
+  was met at 1/1.
+- `case-025` was marked as an incorrect refusal. It remains unresolved: it is
+  still in the failure ledger after the optimizer iteration.
+- `case-002` scored below threshold and needs human review. Its response gave
+  an incorrect minimum quantity for SP-3004 (the catalogue lists 1, not 10).
+- `case-004` scored below threshold. The response's two approval thresholds
+  match the source terms, so the judge's claim that the USD 50,000 threshold
+  was unsupported conflicts with the source and appears to be a judge error.
+- The optimizer patch was kept, but the score did not change: 92.35% before
+  and after.
+- Although the methodology describes a candidate/reference position swap, the
+  judge report records `candidate_first` results and `reference_first: null`;
+  no swapped result is recorded.
+- Judge agreement was weak: 0.236.
