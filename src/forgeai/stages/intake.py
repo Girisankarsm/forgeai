@@ -256,7 +256,7 @@ async def _generate_questions(
     messages = [Message(role="user", content=prompt)]
     config = settings.role_config("builder")
     last_error = ""
-    for _attempt in range(2):
+    for attempt in range(2):
         try:
             response = await traced_complete(
                 client,
@@ -277,11 +277,12 @@ async def _generate_questions(
         if payload is not None and isinstance(payload.get("questions"), list):
             return _normalize_questions(payload)
         last_error = "The model did not return valid intake question JSON."
-        messages = [
-            *messages,
-            Message(role="assistant", content=response.content),
-            Message(role="user", content=f"{last_error} Return only the required JSON object."),
-        ]
+        if attempt == 0:
+            messages = [
+                *messages,
+                Message(role="assistant", content=response.content),
+                Message(role="user", content=f"{last_error} Return only the required JSON object."),
+            ]
     log.warning("%s Returning no intake questions.", last_error)
     return [], None
 
