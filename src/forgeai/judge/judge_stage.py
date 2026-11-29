@@ -9,6 +9,7 @@ import asyncio
 import json
 import logging
 import math
+import re
 import time
 from collections.abc import Sequence
 from pathlib import Path
@@ -57,6 +58,8 @@ async def run_judge(
     iteration: int = 0,
     ci_seed: int = 42,
     max_concurrency: int | None = None,
+    judge_positions: int = 2,
+    skip_deterministic_refusals: bool = True,
 ) -> tuple[list[JudgeCaseOutput], CalibrationReport]:
     """
     Run the full judge pipeline.
@@ -65,12 +68,14 @@ async def run_judge(
         (list[JudgeCaseOutput], CalibrationReport)
     """
     output_dir.mkdir(parents=True, exist_ok=True)
-    selected_judge_model = judge_model or get_settings().judge_model
+    selected_judge_model = judge_model or get_settings().role_config("judge").model
     selected_max_concurrency = (
         max_concurrency if max_concurrency is not None else get_settings().model_call_concurrency
     )
     if selected_max_concurrency < 1:
         raise ValueError("Judge concurrency must be at least one.")
+    if judge_positions not in (1, 2):
+        raise ValueError("Judge positions must be one or two.")
     rubric_semaphore = asyncio.Semaphore(selected_max_concurrency)
     started_at = time.time()
     started_clock = time.perf_counter()
@@ -82,6 +87,7 @@ async def run_judge(
                     {
                         "timestamp": started_at,
                         "event": "stage_started",
+                        "role": "judge",
                         "data": {"stage": "judge", "iteration": iteration},
                     }
                 )
@@ -93,10 +99,32 @@ async def run_judge(
         cits = citations_per_case.get(cid, [])
 
         det_score, checks = run_deterministic_checks(case, cits)
+        refusal_check = next(
+            (check for check in checks if check.name == "refusal_correctness"),
+            None,
+        )
+        answer = case.actual_answer.strip()
+        refusal_specific = case.out_of_scope or case.is_adversarial
+        clear_refusal = (
+            skip_deterministic_refusals
+            and refusal_specific
+            and not case.citation_indices
+            and refusal_check is not None
+            and refusal_check.passed
+            and len(answer.split()) <= 30
+            and len(re.findall(r"[.!?](?:\s|$)", answer)) <= 2
+            and not re.search(r"\d", answer)
+        )
 
-        if use_llm_rubric and not case.expected_answer and case.out_of_scope:
+        if refusal_specific:
             rub_score = det_score
-            rub_meta = {"reason": "deterministic_refusal_no_reference"}
+            rub_meta = {
+                "reason": "deterministic_refusal_specific",
+                "rubric_skipped": True,
+            }
+        elif clear_refusal:
+            rub_score = det_score
+            rub_meta = {"reason": "deterministic_clear_refusal", "rubric_skipped": True}
         elif use_llm_rubric:
             async with rubric_semaphore:
                 rub_score, rub_meta = await judge_with_rubric(
@@ -105,6 +133,7 @@ async def run_judge(
                     model=selected_judge_model,
                     run_dir=trace_dir or output_dir,
                     iteration=iteration,
+                    positions=judge_positions,
                 )
         else:
             rub_score = det_score
@@ -132,8 +161,8 @@ async def run_judge(
             )
 
         final = DET_WEIGHT * det_score + RUB_WEIGHT * rub_score
-        refusal_correct = case.out_of_scope and any(
-            check.name == "refusal_correctness" and check.passed for check in checks
+        refusal_correct = (case.out_of_scope or case.is_adversarial) and all(
+            check.passed for check in checks
         )
 
         log.info("Judged %s → det=%.3f rub=%.3f final=%.3f", cid, det_score, rub_score, final)
@@ -152,10 +181,17 @@ async def run_judge(
                 for c in checks
             ],
             rubric_meta=rub_meta,
-            passed=refusal_correct
-            or (
-                final >= 0.70
-                and all(check.passed for check in checks if check.name == "refusal_correctness")
+            passed=(
+                (refusal_correct and final >= 0.70)
+                if (case.out_of_scope or case.is_adversarial)
+                else (
+                    final >= 0.70
+                    and all(
+                        check.passed
+                        for check in checks
+                        if check.name == "refusal_correctness"
+                    )
+                )
             ),
             judge_unavailable=False,
         )
@@ -201,6 +237,15 @@ async def run_judge(
             "judge_unavailable_count": judge_unavailable_count,
             "prompt_tokens": prompt_token_total,
             "completion_tokens": completion_token_total,
+            "rubric_skipped_count": sum(
+                bool(output.rubric_meta.get("rubric_skipped")) for output in outputs
+            ),
+            "judge_positions": judge_positions,
+            "passed_formula": (
+                "refusal cases: deterministic refusal-specific checks all pass "
+                "AND final_score >= 0.70; answer cases: final_score >= 0.70 "
+                "AND refusal correctness passes"
+            ),
         },
         "calibration": {
             "pearson_r": calib.pearson_r,
@@ -240,6 +285,7 @@ async def run_judge(
                     {
                         "timestamp": time.time(),
                         "event": "stage_done",
+                        "role": "judge",
                         "data": {
                             "stage": "judge",
                             "iteration": iteration,

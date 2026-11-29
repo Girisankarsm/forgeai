@@ -13,6 +13,7 @@ from rank_bm25 import BM25Okapi
 
 from forgeai.core.models import CitationRef
 from forgeai.ingest.chunking import Chunk
+from forgeai.llm.tracing import traced_embed
 from forgeai.retrieval.citation import chunk_to_citation
 from forgeai.settings import get_settings
 
@@ -63,11 +64,13 @@ class HybridRetriever:
         embeddings: np.ndarray | None = None,
         embed_model: str | None = None,
         k_rrf: int = 60,
+        trace_dir: Path | None = None,
     ) -> None:
         self.chunks = chunks
         self.embeddings = embeddings
         self.embed_model = embed_model or get_settings().embed_model
         self.k_rrf = k_rrf
+        self.trace_dir = trace_dir
 
         # Build BM25 index
         corpus_tokens = [_tokenize(c.text) for c in self.chunks]
@@ -84,20 +87,35 @@ class HybridRetriever:
         chunks: list[Chunk],
         client: LLMClient,
         embed_model: str | None = None,
+        trace_dir: Path | None = None,
     ) -> HybridRetriever:
         """Asynchronously build dense embeddings and construct retriever."""
-        selected_embed_model = embed_model or get_settings().embed_model
+        role_config = get_settings().role_config("embed")
+        selected_embed_model = embed_model or role_config.model
         if not chunks:
             return cls(
                 chunks=[],
                 embeddings=np.empty((0, 384), dtype=np.float32),
                 embed_model=selected_embed_model,
+                trace_dir=trace_dir,
             )
 
         texts = [c.text for c in chunks]
-        vecs = await client.embed(texts, model=selected_embed_model)
+        vecs = await traced_embed(
+            client,
+            texts,
+            model=selected_embed_model,
+            timeout=role_config.timeout,
+            stage="groundability",
+            run_dir=trace_dir,
+        )
         emb_array = np.array(vecs, dtype=np.float32)
-        return cls(chunks=chunks, embeddings=emb_array, embed_model=selected_embed_model)
+        return cls(
+            chunks=chunks,
+            embeddings=emb_array,
+            embed_model=selected_embed_model,
+            trace_dir=trace_dir,
+        )
 
     async def retrieve(
         self,
@@ -140,7 +158,15 @@ class HybridRetriever:
         # 2. Dense ranking
         if self.embeddings is not None and len(self.embeddings) > 0 and client is not None:
             try:
-                q_emb = await client.embed([query], model=self.embed_model)
+                embed_timeout = get_settings().role_config("embed").timeout
+                q_emb = await traced_embed(
+                    client,
+                    [query],
+                    model=self.embed_model,
+                    timeout=embed_timeout,
+                    stage="chat",
+                    run_dir=self.trace_dir,
+                )
                 if q_emb and len(q_emb[0]) > 0:
                     q_vec = np.array(q_emb[0], dtype=np.float32)
                     dense_scores = _cosine_similarity(q_vec, self.embeddings)
@@ -211,7 +237,7 @@ class HybridRetriever:
         selected_embed_model = embed_model or get_settings().embed_model
         meta_file = directory / "chunks.json"
         if not meta_file.exists():
-            return cls(chunks=[], embed_model=selected_embed_model)
+            return cls(chunks=[], embed_model=selected_embed_model, trace_dir=directory)
 
         raw_chunks = json.loads(meta_file.read_text())
         chunks = [
@@ -227,4 +253,9 @@ class HybridRetriever:
         ]
         emb_file = directory / "embeddings.npy"
         embeddings = np.load(emb_file) if emb_file.exists() else None
-        return cls(chunks=chunks, embeddings=embeddings, embed_model=selected_embed_model)
+        return cls(
+            chunks=chunks,
+            embeddings=embeddings,
+            embed_model=selected_embed_model,
+            trace_dir=directory,
+        )

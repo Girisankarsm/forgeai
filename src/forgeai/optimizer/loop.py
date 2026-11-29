@@ -40,7 +40,7 @@ AgentEvaluator = Callable[
 
 
 def _append_trace(run_dir: Path, event: str, data: dict[str, Any]) -> None:
-    entry = {"timestamp": time.time(), "event": event, "data": data}
+    entry = {"timestamp": time.time(), "event": event, "role": "optimizer", "data": data}
     with (run_dir / "trace.jsonl").open("a", encoding="utf-8") as trace:
         trace.write(json.dumps(entry) + "\n")
 
@@ -96,6 +96,8 @@ async def run_optimizer(
     ci_seed: int = 42,
     judge_model: str | None = None,
     agent_evaluator: AgentEvaluator | None = None,
+    judge_positions: int = 2,
+    skip_deterministic_refusals: bool = True,
 ) -> tuple[AgentDefinition, list[ChangeLogEntry]]:
     """Run at most three targeted patch/evaluate/rollback rounds."""
     if not 1 <= max_iterations <= MAX_ITERATIONS:
@@ -104,7 +106,7 @@ async def run_optimizer(
         raise ValueError("target_score must be between 0 and 1")
 
     output_dir.mkdir(parents=True, exist_ok=True)
-    selected_judge_model = judge_model or get_settings().judge_model
+    selected_judge_model = judge_model or get_settings().role_config("judge").model
     changelog: list[ChangeLogEntry] = []
     iteration_scores: list[IterationScore] = []
     current_agent = agent
@@ -123,6 +125,8 @@ async def run_optimizer(
         trace_dir=output_dir,
         iteration=0,
         ci_seed=ci_seed,
+        judge_positions=judge_positions,
+        skip_deterministic_refusals=skip_deterministic_refusals,
     )
     iteration_scores.append(
         _iteration_score(0, outputs, calibration, baseline_dir / "judge_report.json")
@@ -200,6 +204,8 @@ async def run_optimizer(
             trace_dir=output_dir,
             iteration=iteration,
             ci_seed=ci_seed,
+            judge_positions=judge_positions,
+            skip_deterministic_refusals=skip_deterministic_refusals,
         )
         candidate_iteration = _iteration_score(
             iteration,

@@ -33,7 +33,9 @@ function isEventData(value: unknown): value is EventData {
 }
 
 function isStageStatus(value: unknown): value is StageBlock["status"] {
-  return ["done", "current", "pending", "failed", "skipped"].includes(String(value));
+  return ["done", "current", "pending", "failed", "skipped", "degraded"].includes(
+    String(value),
+  );
 }
 
 function isLogLevel(value: unknown): value is LogLine["level"] {
@@ -126,7 +128,13 @@ export function useSSE(runId: string | null) {
                 : isStageStatus(serverStatus)
                   ? serverStatus
                   : stage.status;
-            return { ...stage, status: nextStatus };
+            const reason =
+              typeof matched.degradation_reason === "string"
+                ? matched.degradation_reason
+                : typeof matched.error === "string"
+                  ? matched.error
+                  : undefined;
+            return { ...stage, status: nextStatus, reason };
           }),
         );
       }

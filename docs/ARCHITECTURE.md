@@ -1,63 +1,56 @@
-# ForgeAI System Architecture
+# ForgeAI Architecture
 
+ForgeAI is a Python/FastAPI service and React/Vite web application. Build inputs,
+status, and generated artifacts are stored in `runs/<run_id>/`; there is no
+database.
+
+## Build pipeline
+
+The table in `src/forgeai/core/pipeline.py` is the canonical build-stage order,
+dependency list, and primary artifact path. Run
+`python scripts/generate_architecture.py` after changing that table. The unit
+test `test_orchestrator_order_and_architecture_diagram_use_stage_table` checks
+that the generated diagram in this document matches the code.
+
+<!-- GENERATED PIPELINE GRAPH:START -->
+
+```mermaid
+flowchart TD
+    intake["intake<br/>requirements.json"]
+    groundability["groundability<br/>groundability.json"]
+    generator["generator<br/>agent_final.json"]
+    eval_generator["eval_generator<br/>evalset.json"]
+    optimizer["optimizer<br/>scorecard.json"]
+    intake --> groundability
+    groundability --> generator
+    generator --> eval_generator
+    eval_generator --> optimizer
 ```
-                    +-----------------------------------------+
-                    |            Foundry Frontend             |
-                    | React 18 + Vite + Tailwind + Brutalist   |
-                    +-----------------------------------------+
-                                         │
-                   REST / SSE Streams    │   POST /api/builds
-                                         ▼
-                    +-----------------------------------------+
-                    |          FastAPI Application            |
-                    | api/main.py (SSE broadcaster, endpoints)|
-                    +-----------------------------------------+
-                                         │
-                                         ▼
-                    +-----------------------------------------+
-                    |         Orchestration Pipeline          |
-                    +-----------------------------------------+
-                      │           │            │           │
-           1. Intake  │           │ 3. Generate│           │ 5. Critic-Loop
-                      ▼           ▼            ▼           ▼
-                 [IntakeStage] [Generator] [EvalGen] [Optimizer]
-                      │           │            │           │
-                      ▼           ▼            ▼           ▼
-                 [GroundGuard] [Validator]  [4 Gates]  [Judge M6]
-                      │           │                        │
-                      +───────────┴────────────┬───────────+
-                                               ▼
-                              +---------------------------------+
-                              |          Core Engines           |
-                              | - Hybrid Retriever (BM25 + Dense|
-                              | - AST Safe Calculator & Tools   |
-                              | - Resilient Structured LLM      |
-                              +---------------------------------+
-```
+<!-- GENERATED PIPELINE GRAPH:END -->
 
-## Key Layers & Separation of Concerns
+The orchestrator dispatches these stages and persists run status in
+`run_state.json`. Stages consume and produce files under the run directory.
+The table lists one primary artifact per stage; stages may write additional
+files.
 
-1. **Ingest & Hybrid Retrieval (`src/forgeai/ingest/` & `src/forgeai/retrieval/`)**:
-   - Extract raw text from PDF, DOCX, CSV, TXT, MD with robust encoding fallbacks.
-   - Text chunking with deterministic character spans.
-   - Hybrid ranking combining BM25Okapi and dense vectors via RRF ($k=60$) with tiny-corpus protections.
+## Runtime components
 
-2. **Core Domain Models (`src/forgeai/core/models.py`)**:
-   - Frozen immutable specifications (`Requirements`, `AgentDefinition`).
-   - Rich outcome tracking (`CaseResult`, `Scorecard`, `PatchOperation`, `ChangeLogEntry`).
+- `src/forgeai/api/` serves HTTP endpoints and the run event stream.
+- `src/forgeai/cli/` provides the `forge build`, `forge chat`, `forge eval`,
+  `forge report`, and `forge doctor` commands.
+- `src/forgeai/stages/` implements intake, groundability, agent generation, and
+  evaluation-set generation.
+- `src/forgeai/optimizer/` classifies failures, creates targeted definition
+  patches, and evaluates candidate iterations.
+- `src/forgeai/judge/` combines deterministic checks with an optional
+  position-swapped LLM rubric.
+- `src/forgeai/ingest/` loads supported files and creates text chunks.
+- `src/forgeai/retrieval/` combines BM25 and dense-vector ranks using reciprocal
+  rank fusion; run indexes are persisted with run artifacts.
+- `src/forgeai/llm/` defines the completion/embedding client interface, Ollama
+  adapter, structured-output helper, and test-only fake client.
+- `web/` contains the React/Vite interface.
 
-3. **Stage Pipeline (`src/forgeai/stages/`)**:
-   - `intake.py`: Document profiling, interactive Q&A or automated discovery.
-   - `groundability.py`: Strict check that requirements match corpus facts; flags ungrounded topics into `must_refuse_topics`.
-   - `generator.py`: Generates the candidate `AgentDefinition` with verified prompt, tools, retrieval parameters.
-   - `eval_generator.py`: Generates 4-gate validated evaluation dataset (answerable, out-of-scope, adversarial).
-
-4. **Judge & Optimization Engine (`src/forgeai/judge/` & `src/forgeai/optimizer/`)**:
-   - Deterministic checks (citation validity, phrase presence, refusal verification, tool correctness).
-   - Position-bias swapped LLM rubric scoring.
-   - Failure classification (retrieval miss, hallucination, wrong refusal, tool error).
-   - Targeted patch generation and rollback guard on regression.
-
-5. **Foundry Web Interface (`web/`)**:
-   - Zero-radius brutalist design tokens.
-   - 6 functional pages: 01 Brief, 02 Build, 03 Verdict, 04 Diffs, 05 Talk, 06 Archive.
+Configuration is defined in `src/forgeai/settings.py` and documented in
+`docs/CONFIGURATION.md`. Per-call and per-stage traces are appended to
+`trace.jsonl` in each run directory.

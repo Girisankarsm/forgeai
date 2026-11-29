@@ -12,7 +12,7 @@ Every call (success or failure) is written to trace.jsonl.
 
 from __future__ import annotations
 
-import hashlib
+import asyncio
 import json
 import time
 from pathlib import Path
@@ -22,6 +22,8 @@ import structlog
 from pydantic import BaseModel, ValidationError
 
 from forgeai.llm.base import LLMClient, LLMResponse, Message, StageFailure
+from forgeai.llm.tracing import prompt_hash, write_llm_trace
+from forgeai.settings import LLMRole
 
 log = structlog.get_logger(__name__)
 
@@ -30,41 +32,6 @@ T = TypeVar("T", bound=BaseModel)
 _REPAIR_SYSTEM = (
     Path(__file__).resolve().parents[3] / "prompts" / "structured_json_repair.md"
 ).read_text(encoding="utf-8")
-
-
-def _write_trace(
-    run_dir: Path | None,
-    *,
-    stage: str,
-    model: str,
-    prompt_hash: str,
-    prompt_tokens: int,
-    completion_tokens: int,
-    latency_ms: float,
-    outcome: str,
-    attempt: int,
-) -> None:
-    if run_dir is None:
-        return
-    entry = {
-        "ts": time.time(),
-        "stage": stage,
-        "model": model,
-        "prompt_hash": prompt_hash,
-        "prompt_tokens": prompt_tokens,
-        "completion_tokens": completion_tokens,
-        "latency_ms": round(latency_ms, 1),
-        "outcome": outcome,
-        "attempt": attempt,
-    }
-    trace_file = run_dir / "trace.jsonl"
-    with trace_file.open("a") as fh:
-        fh.write(json.dumps(entry) + "\n")
-
-
-def _hash_messages(messages: list[Message]) -> str:
-    raw = json.dumps([m.model_dump() for m in messages], sort_keys=True)
-    return hashlib.sha256(raw.encode()).hexdigest()[:12]
 
 
 async def structured_call(
@@ -77,13 +44,15 @@ async def structured_call(
     run_dir: Path | None = None,
     max_retries: int = 2,
     temperature: float = 0.0,
+    timeout: float = 60.0,
     max_tokens: int = 2048,
+    role: LLMRole = "builder",
 ) -> T | StageFailure:
     """Call the LLM and return a validated instance of `schema`.
 
     Returns `StageFailure` (never raises) if all recovery paths fail.
     """
-    prompt_hash = _hash_messages(messages)
+    request_hash = prompt_hash(messages)
     last_error = ""
     last_content = ""
 
@@ -95,8 +64,24 @@ async def structured_call(
                 model=model,
                 temperature=temperature,
                 max_tokens=max_tokens,
+                timeout=timeout,
                 response_format=schema,
             )
+        except asyncio.CancelledError:
+            write_llm_trace(
+                run_dir,
+                stage=stage,
+                role=role,
+                provider=getattr(client, "provider", "unknown"),
+                model=model,
+                request_hash=request_hash,
+                prompt_tokens=0,
+                completion_tokens=0,
+                latency_ms=(time.perf_counter() - t0) * 1000,
+                outcome="cancelled",
+                retry_count=attempt,
+            )
+            raise
         except Exception as exc:
             log.warning(
                 "structured_call.network_error",
@@ -104,16 +89,18 @@ async def structured_call(
                 attempt=attempt,
                 error=str(exc),
             )
-            _write_trace(
+            write_llm_trace(
                 run_dir,
                 stage=stage,
+                role=role,
+                provider=getattr(client, "provider", "unknown"),
                 model=model,
-                prompt_hash=prompt_hash,
+                request_hash=request_hash,
                 prompt_tokens=0,
                 completion_tokens=0,
                 latency_ms=(time.perf_counter() - t0) * 1000,
                 outcome=f"network_error:{exc!r}",
-                attempt=attempt,
+                retry_count=attempt,
             )
             last_error = str(exc)
             continue
@@ -123,16 +110,18 @@ async def structured_call(
 
         try:
             parsed = schema.model_validate_json(resp.content)
-            _write_trace(
+            write_llm_trace(
                 run_dir,
                 stage=stage,
+                role=role,
+                provider=getattr(client, "provider", "unknown"),
                 model=model,
-                prompt_hash=prompt_hash,
+                request_hash=request_hash,
                 prompt_tokens=resp.prompt_tokens,
                 completion_tokens=resp.completion_tokens,
                 latency_ms=latency_ms,
                 outcome="ok",
-                attempt=attempt,
+                retry_count=attempt + resp.retry_count,
             )
             log.debug(
                 "structured_call.ok",
@@ -151,16 +140,18 @@ async def structured_call(
                 attempt=attempt,
                 error=last_error[:200],
             )
-            _write_trace(
+            write_llm_trace(
                 run_dir,
                 stage=stage,
+                role=role,
+                provider=getattr(client, "provider", "unknown"),
                 model=model,
-                prompt_hash=prompt_hash,
+                request_hash=request_hash,
                 prompt_tokens=resp.prompt_tokens,
                 completion_tokens=resp.completion_tokens,
                 latency_ms=latency_ms,
                 outcome=f"validation_error:{last_error[:80]}",
-                attempt=attempt,
+                retry_count=attempt + resp.retry_count,
             )
 
             if attempt < max_retries:
@@ -198,34 +189,54 @@ async def structured_call(
             model=model,
             temperature=0.0,
             max_tokens=max_tokens,
+            timeout=timeout,
         )
         latency_ms = (time.perf_counter() - t0) * 1000
         repaired = schema.model_validate_json(repair_resp.content)
-        _write_trace(
+        write_llm_trace(
             run_dir,
             stage=stage,
+            role=role,
+            provider=getattr(client, "provider", "unknown"),
             model=model,
-            prompt_hash=prompt_hash,
+            request_hash=prompt_hash(repair_messages),
             prompt_tokens=repair_resp.prompt_tokens,
             completion_tokens=repair_resp.completion_tokens,
             latency_ms=latency_ms,
             outcome="repair_ok",
-            attempt=max_retries + 1,
+            retry_count=max_retries + 1,
         )
         log.info("structured_call.repair_ok", stage=stage)
         return repaired
-    except Exception as repair_exc:
-        latency_ms = (time.perf_counter() - t0) * 1000
-        _write_trace(
+    except asyncio.CancelledError:
+        write_llm_trace(
             run_dir,
             stage=stage,
+            role=role,
+            provider=getattr(client, "provider", "unknown"),
             model=model,
-            prompt_hash=prompt_hash,
+            request_hash=prompt_hash(repair_messages),
+            prompt_tokens=0,
+            completion_tokens=0,
+            latency_ms=(time.perf_counter() - t0) * 1000,
+            outcome="cancelled",
+            retry_count=max_retries + 1,
+        )
+        raise
+    except Exception as repair_exc:
+        latency_ms = (time.perf_counter() - t0) * 1000
+        write_llm_trace(
+            run_dir,
+            stage=stage,
+            role=role,
+            provider=getattr(client, "provider", "unknown"),
+            model=model,
+            request_hash=prompt_hash(repair_messages),
             prompt_tokens=0,
             completion_tokens=0,
             latency_ms=latency_ms,
             outcome=f"repair_failed:{repair_exc!r}",
-            attempt=max_retries + 1,
+            retry_count=max_retries + 1,
         )
         log.error(
             "structured_call.repair_failed",

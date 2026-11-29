@@ -1,6 +1,18 @@
 """ForgeAI CLI — entry point for all forge commands."""
 
+import asyncio
+import contextlib
+import json
+import math
+import time
+from collections import defaultdict, deque
+from pathlib import Path
+from typing import Any, Literal
+
 import typer
+
+from forgeai.core.profiles import EvaluationProfile, get_profile
+from forgeai.settings import Settings, validate_model_families
 
 app = typer.Typer(
     name="forge",
@@ -9,27 +21,272 @@ app = typer.Typer(
 )
 
 
+def _settings_with_models(
+    settings: Settings,
+    builder_model: str | None,
+    judge_model: str | None,
+) -> Settings:
+    selected_builder = builder_model or settings.default_model
+    selected_judge = judge_model or settings.judge_model
+    validate_model_families(selected_builder, selected_judge)
+    updates: dict[str, Any] = {
+        "default_model": selected_builder,
+        "judge_model": selected_judge,
+    }
+    if builder_model is not None:
+        updates["chat_model"] = None
+    return settings.model_copy(
+        update=updates
+    )
+
+
+def _trace_call_count(trace_path: Path) -> int:
+    if not trace_path.exists():
+        return 0
+    count = 0
+    with trace_path.open(encoding="utf-8") as trace:
+        for line in trace:
+            try:
+                record = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(record, dict) and "prompt_hash" in record:
+                count += 1
+    return count
+
+
+def _recent_role_latencies(
+    runs_dir: Path,
+    models: dict[str, str],
+) -> dict[str, float]:
+    records: dict[str, deque[tuple[str, float]]] = defaultdict(lambda: deque(maxlen=1000))
+    trace_files = sorted(
+        runs_dir.glob("*/trace.jsonl"),
+        key=lambda path: path.stat().st_mtime,
+        reverse=True,
+    )[:5]
+    for path in trace_files:
+        try:
+            with path.open(encoding="utf-8") as trace:
+                tail = deque(trace, maxlen=1000)
+        except OSError:
+            continue
+        for line in tail:
+            try:
+                record = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            role = record.get("role")
+            model = record.get("model")
+            latency = record.get("latency_ms")
+            if (
+                isinstance(role, str)
+                and isinstance(model, str)
+                and isinstance(latency, (int, float))
+                and latency > 0
+            ):
+                records[role].append((model, float(latency)))
+
+    estimates: dict[str, float] = {}
+    defaults = {"builder": 30_000.0, "chat": 30_000.0, "judge": 60_000.0, "embed": 100.0}
+    for role, model in models.items():
+        matching = [latency for seen_model, latency in records[role] if seen_model == model]
+        available = matching or [latency for _, latency in records[role]]
+        estimates[role] = (
+            sum(available) / len(available) if available else defaults.get(role, 30_000.0)
+        )
+    return estimates
+
+
+def _estimated_work(profile: EvaluationProfile, settings: Settings) -> tuple[int, float]:
+    role_models = {
+        "builder": settings.role_config("builder").model,
+        "chat": settings.role_config("chat").model,
+        "judge": settings.role_config("judge").model,
+        "embed": settings.role_config("embed").model,
+    }
+    latencies = _recent_role_latencies(settings.runs_dir, role_models)
+    builder_calls = 20 + 54
+    chat_calls = profile.score_case_count * (1 + profile.optimizer_rounds)
+    judge_calls = (
+        profile.score_case_count
+        * (1 + profile.optimizer_rounds)
+        * profile.judge_positions
+    )
+    embed_calls = profile.score_case_count * 2 + 30
+    calls = builder_calls + chat_calls + judge_calls + embed_calls
+    seconds = (
+        builder_calls * latencies["builder"]
+        + chat_calls * latencies["chat"]
+        + judge_calls * latencies["judge"]
+        + embed_calls * latencies["embed"]
+    ) / 1000
+    return calls, seconds
+
+
+def _estimated_eval_work(
+    case_count: int,
+    profile: EvaluationProfile,
+    settings: Settings,
+) -> tuple[int, float]:
+    models = {
+        "chat": settings.role_config("chat").model,
+        "judge": settings.role_config("judge").model,
+        "embed": settings.role_config("embed").model,
+    }
+    latencies = _recent_role_latencies(settings.runs_dir, models)
+    calls = case_count * (2 + profile.judge_positions)
+    seconds = (
+        case_count * latencies["chat"]
+        + case_count * profile.judge_positions * latencies["judge"]
+        + case_count * latencies["embed"]
+    ) / 1000
+    return calls, seconds
+
+
+async def _monitor_progress(
+    trace_path: Path,
+    *,
+    starting_calls: int,
+    estimated_calls: int,
+    started_at: float,
+) -> None:
+    last_count = -1
+    while True:
+        current = await asyncio.to_thread(_trace_call_count, trace_path)
+        done = max(0, current - starting_calls)
+        if done != last_count:
+            elapsed = time.monotonic() - started_at
+            rate = elapsed / done if done else 0.0
+            remaining = max(0, estimated_calls - done) * rate
+            typer.echo(
+                f"[progress] calls {done}/{estimated_calls} estimated; "
+                f"about {math.ceil(remaining / 60)} min remaining"
+            )
+            last_count = done
+        await asyncio.sleep(2)
+
+
+@app.command()
+def doctor() -> None:
+    """Check the local model server, required models, run storage, and API port."""
+    import socket
+    import tempfile
+
+    import httpx
+
+    from forgeai.settings import get_settings
+
+    settings = get_settings()
+    failed = False
+
+    def report(ok: bool, label: str, detail: str) -> None:
+        nonlocal failed
+        prefix = "PASS" if ok else "FAIL"
+        color = typer.colors.GREEN if ok else typer.colors.RED
+        typer.secho(f"{prefix} {label}: {detail}", fg=color)
+        failed = failed or not ok
+
+    pulled_models: set[str] = set()
+    model_list_available = False
+    try:
+        response = httpx.get(f"{settings.ollama_base_url.rstrip('/')}/api/tags", timeout=5.0)
+        response.raise_for_status()
+        payload = response.json()
+        if not isinstance(payload, dict):
+            raise ValueError("Ollama returned an unexpected model list.")
+        models = payload.get("models")
+        if not isinstance(models, list):
+            raise ValueError("Ollama returned an unexpected model list.")
+        pulled_models = {
+            name
+            for entry in models
+            if isinstance(entry, dict)
+            for name in (entry.get("name") or entry.get("model"),)
+            if isinstance(name, str)
+        }
+        model_list_available = True
+        report(True, "Ollama reachable", settings.ollama_base_url)
+    except (httpx.HTTPError, ValueError) as exc:
+        report(False, "Ollama reachable", str(exc))
+
+    if model_list_available:
+        role_models = [
+            (role, settings.role_config(role).model)
+            for role in ("builder", "critic", "optimizer", "judge", "chat", "embed")
+        ]
+        missing = [
+            f"{role} ({model})"
+            for role, model in role_models
+            if model not in pulled_models
+            and (":" in model or f"{model}:latest" not in pulled_models)
+        ]
+        report(
+            not missing,
+            "Required Ollama models",
+            "all configured role models are pulled"
+            if not missing
+            else "not pulled: " + ", ".join(missing),
+        )
+    else:
+        report(False, "Required Ollama models", "cannot check without a model list")
+
+    try:
+        settings.runs_dir.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryFile(dir=settings.runs_dir):
+            pass
+        report(True, "Run directory writable", str(settings.runs_dir))
+    except OSError as exc:
+        report(False, "Run directory writable", f"{settings.runs_dir}: {exc}")
+
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+            listener.bind((settings.api_host, settings.api_port))
+        report(True, "API port available", f"{settings.api_host}:{settings.api_port}")
+    except OSError as exc:
+        report(False, "API port available", f"{settings.api_host}:{settings.api_port}: {exc}")
+
+    if failed:
+        raise typer.Exit(code=1)
+    typer.secho("ForgeAI doctor checks passed.", bold=True)
+
+
 @app.command()
 def build(
     brief: str = typer.Argument(..., help="One-paragraph brief describing the agent."),
     docs: str = typer.Option(".", "--docs", "-d", help="Folder of documents."),
     run_id: str = typer.Option("", "--run-id", help="Resume an existing run."),
     auto: bool = typer.Option(False, "--auto", help="Non-interactive mode."),
+    builder_model: str | None = typer.Option(None, "--builder-model", help="Builder model."),
+    judge_model: str | None = typer.Option(None, "--judge-model", help="Judge model."),
+    profile: Literal["dev", "final"] = typer.Option("final", "--profile"),
+    no_cache: bool = typer.Option(False, "--no-cache", help="Require a fresh run directory."),
 ) -> None:
     """Build an agent from a brief and document folder."""
-    import asyncio
     import shutil
     import time
     import uuid
-    from pathlib import Path
 
+    from forgeai.llm.factory import create_llm_client
     from forgeai.llm.guard import verify_llm_production_guard
-    from forgeai.llm.ollama import OllamaClient
     from forgeai.orchestrator.orchestrator import Orchestrator
     from forgeai.settings import get_settings
 
-    settings = get_settings()
+    base_settings = get_settings()
+    try:
+        settings = _settings_with_models(base_settings, builder_model, judge_model)
+    except ValueError as exc:
+        typer.secho(f"Error: {exc}", fg=typer.colors.RED)
+        raise typer.Exit(code=2) from exc
+    selected_profile = get_profile(profile)
     actual_run_id = run_id or f"run_{int(time.time())}_{uuid.uuid4().hex[:6]}"
+    candidate_dir = settings.runs_dir / actual_run_id
+    if no_cache and candidate_dir.exists():
+        typer.secho(
+            f"Error: --no-cache requires a new run ID; {actual_run_id} already exists.",
+            fg=typer.colors.RED,
+        )
+        raise typer.Exit(code=2)
     run_dir = settings.run_dir(actual_run_id)
     docs_dir = run_dir / "docs"
     docs_dir.mkdir(parents=True, exist_ok=True)
@@ -45,47 +302,100 @@ def build(
 
     (run_dir / "brief.txt").write_text(brief, encoding="utf-8")
 
-    llm = OllamaClient(base_url=settings.ollama_base_url, timeout=settings.request_timeout)
+    llm = create_llm_client(settings)
     verify_llm_production_guard(llm)
 
     orchestrator = Orchestrator(
         run_dir=run_dir,
         llm=llm,
         settings=settings,
-        resume=bool(run_id),
+        resume=bool(run_id) and not no_cache,
         review_requirements=not auto,
+        profile=selected_profile,
+    )
+    (run_dir / "run_config.json").write_text(
+        json.dumps(
+            {
+                "builder_model": settings.role_config("builder").model,
+                "judge_model": settings.role_config("judge").model,
+                "chat_model": settings.role_config("chat").model,
+                "provider": settings.llm_provider,
+                "profile": selected_profile.name,
+                "cache_enabled": not no_cache,
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
     )
 
+    estimated_calls, estimated_seconds = _estimated_work(selected_profile, settings)
     typer.secho(f"\n=== FORGE BUILD: {actual_run_id} ===", bold=True)
     typer.echo(f"Brief: {brief[:120]}...")
     typer.echo(f"Docs folder: {docs}")
     typer.echo(f"Run folder: {run_dir}\n")
+    typer.echo(
+        f"Profile {selected_profile.name}: score up to {selected_profile.score_case_count} "
+        f"cases, {selected_profile.optimizer_rounds} optimizer round(s), "
+        f"{selected_profile.judge_positions} judge position(s)."
+    )
+    typer.echo(
+        f"Models: provider={settings.llm_provider}, "
+        f"builder={settings.role_config('builder').model}, "
+        f"judge={settings.role_config('judge').model}, "
+        f"embed={settings.role_config('embed').model}"
+    )
+    typer.echo(
+        f"Estimated work: about {estimated_calls} model calls and "
+        f"{math.ceil(estimated_seconds / 60)} minutes, based on recent trace latencies; "
+        "generation retries and model load variation can change this."
+    )
 
     async def _execute() -> None:
-        async for event in orchestrator.run():
-            ev = event.event
-            data = event.data
-            if ev == "stage_started":
-                typer.secho(f"[{data.get('stage', '').upper()}] Started...", fg=typer.colors.CYAN)
-            elif ev == "stage_done":
-                typer.secho(f"[{data.get('stage', '').upper()}] Done", fg=typer.colors.GREEN)
-            elif ev == "stage_skipped":
-                typer.secho(
-                    f"[{data.get('stage', '').upper()}] Skipped (cached)", fg=typer.colors.YELLOW
-                )
-            elif ev == "stage_failed":
-                typer.secho(
-                    f"[{data.get('stage', '').upper()}] FAILED: {data.get('error')}",
-                    fg=typer.colors.RED,
-                )
-            elif ev == "log":
-                typer.echo(f"  {data.get('msg', '')}")
-            elif ev == "run_finished":
-                typer.secho(
-                    f"\n[BUILD COMPLETE] Artifacts written to {run_dir}",
-                    bold=True,
-                    fg=typer.colors.BRIGHT_GREEN,
-                )
+        trace_path = run_dir / "trace.jsonl"
+        starting_calls = _trace_call_count(trace_path)
+        started_at = time.monotonic()
+        monitor = asyncio.create_task(
+            _monitor_progress(
+                trace_path,
+                starting_calls=starting_calls,
+                estimated_calls=estimated_calls,
+                started_at=started_at,
+            )
+        )
+        try:
+            async for event in orchestrator.run():
+                ev = event.event
+                data = event.data
+                if ev == "stage_started":
+                    typer.secho(
+                        f"[{data.get('stage', '').upper()}] Started...",
+                        fg=typer.colors.CYAN,
+                    )
+                elif ev == "stage_done":
+                    typer.secho(f"[{data.get('stage', '').upper()}] Done", fg=typer.colors.GREEN)
+                elif ev == "stage_skipped":
+                    typer.secho(
+                        f"[{data.get('stage', '').upper()}] Skipped (cached)",
+                        fg=typer.colors.YELLOW,
+                    )
+                elif ev == "stage_failed":
+                    typer.secho(
+                        f"[{data.get('stage', '').upper()}] FAILED: {data.get('error')}",
+                        fg=typer.colors.RED,
+                    )
+                elif ev == "log":
+                    typer.echo(f"  {data.get('msg', '')}")
+                elif ev == "run_finished":
+                    typer.secho(
+                        f"\n[BUILD {str(data.get('status', 'FINISHED')).upper()}] "
+                        f"Artifacts written to {run_dir}",
+                        bold=True,
+                        fg=typer.colors.BRIGHT_GREEN,
+                    )
+        finally:
+            monitor.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await monitor
 
     asyncio.run(_execute())
 
@@ -99,7 +409,6 @@ def chat(
     from pathlib import Path
 
     from forgeai.core.models import AgentDefinition
-    from forgeai.llm.ollama import OllamaClient
     from forgeai.retrieval.hybrid import HybridRetriever
     from forgeai.runner.chat_runner import ChatRunner
     from forgeai.settings import get_settings
@@ -115,12 +424,16 @@ def chat(
 
     run_dir = agent_path.parent
     retriever = HybridRetriever.load(run_dir)
-    client = OllamaClient(base_url=settings.ollama_base_url)
+    from forgeai.llm.factory import create_llm_client
+
+    client = create_llm_client(settings)
     runner = ChatRunner(
         definition=agent_def,
         retriever=retriever,
         client=client,
-        model=settings.default_model,
+        model=settings.role_config("chat").model,
+        role_config=settings.role_config("chat"),
+        trace_dir=run_dir,
     )
 
     typer.secho(f"\n=== FORGE CHAT: {agent_def.name} (v{agent_def.iteration}) ===", bold=True)
@@ -166,6 +479,9 @@ def chat(
 @app.command()
 def eval(
     run_id: str = typer.Argument(..., help="Run ID to evaluate."),
+    builder_model: str | None = typer.Option(None, "--builder-model", help="Builder model."),
+    judge_model: str | None = typer.Option(None, "--judge-model", help="Judge model."),
+    profile: Literal["dev", "final"] = typer.Option("final", "--profile"),
 ) -> None:
     """Re-run evaluation on a completed run."""
     import asyncio
@@ -173,10 +489,11 @@ def eval(
     import re
 
     from forgeai.core.models import AgentDefinition, IterationScore, Scorecard
+    from forgeai.core.profiles import get_profile, select_profile_cases
     from forgeai.judge.judge_stage import run_judge
     from forgeai.judge.types import JudgeCaseInput, JudgeCitation
+    from forgeai.llm.factory import create_llm_client
     from forgeai.llm.guard import verify_llm_production_guard
-    from forgeai.llm.ollama import OllamaClient
     from forgeai.retrieval.hybrid import HybridRetriever
     from forgeai.runner.chat_runner import ChatRunner
     from forgeai.settings import get_settings
@@ -185,7 +502,12 @@ def eval(
         typer.secho("Error: Invalid run ID.", fg=typer.colors.RED)
         raise typer.Exit(code=2)
 
-    settings = get_settings()
+    try:
+        settings = _settings_with_models(get_settings(), builder_model, judge_model)
+    except ValueError as exc:
+        typer.secho(f"Error: {exc}", fg=typer.colors.RED)
+        raise typer.Exit(code=2) from exc
+    selected_profile = get_profile(profile)
     run_dir = settings.runs_dir / run_id
     agent_path = run_dir / "agent_final.json"
     eval_path = run_dir / "evalset.json"
@@ -203,18 +525,44 @@ def eval(
         if not isinstance(raw_cases, list) or not raw_cases:
             raise ValueError("evalset.json must contain a non-empty cases array.")
 
-        llm = OllamaClient(base_url=settings.ollama_base_url, timeout=settings.request_timeout)
+        selected_cases = select_profile_cases(raw_cases, selected_profile)
+        estimated_calls, estimated_seconds = _estimated_eval_work(
+            len(selected_cases),
+            selected_profile,
+            settings,
+        )
+        typer.echo(
+            f"Profile {selected_profile.name}: scoring up to {len(selected_cases)} cases with "
+            f"{selected_profile.judge_positions} judge position(s)."
+        )
+        typer.echo(
+            f"Estimated work: about {estimated_calls} model calls and "
+            f"{math.ceil(estimated_seconds / 60)} minutes, based on recent trace latencies."
+        )
+        starting_calls = _trace_call_count(run_dir / "trace.jsonl")
+        started_at = time.monotonic()
+        progress = asyncio.create_task(
+            _monitor_progress(
+                run_dir / "trace.jsonl",
+                starting_calls=starting_calls,
+                estimated_calls=estimated_calls,
+                started_at=started_at,
+            )
+        )
+        llm = create_llm_client(settings)
         verify_llm_production_guard(llm)
         retriever = HybridRetriever.load(run_dir)
         runner = ChatRunner(
             definition=agent,
             retriever=retriever,
             client=llm,
-            model=settings.default_model,
+            model=settings.role_config("chat").model,
+            role_config=settings.role_config("chat"),
+            trace_dir=run_dir,
         )
         cases: list[JudgeCaseInput] = []
         citations_by_case: dict[str, list[JudgeCitation]] = {}
-        for index, raw_case in enumerate(raw_cases, 1):
+        for index, raw_case in enumerate(selected_cases, 1):
             if not isinstance(raw_case, dict):
                 raise ValueError(f"Eval case {index} is not an object.")
             case_id = str(raw_case.get("id") or f"case-{index:03d}")
@@ -258,12 +606,26 @@ def eval(
                         or raw_case.get("is_out_of_scope")
                         or raw_case.get("out_of_scope")
                     ),
+                    is_adversarial=bool(raw_case.get("is_adversarial")),
                     expected_tool_calls=raw_case.get("expected_tool_calls", []),
                     actual_tool_calls=response.contract.tool_calls_made,
                 )
             )
 
         output_dir = run_dir / "evaluation"
+        output_dir.mkdir(parents=True, exist_ok=True)
+        (output_dir / "profile_selection.json").write_text(
+            json.dumps(
+                {
+                    "profile": selected_profile.name,
+                    "scored_case_count": len(selected_cases),
+                    "full_eval_case_count": len(raw_cases),
+                    "case_ids": [case.get("id") for case in selected_cases],
+                },
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
         outputs, calibration = await run_judge(
             cases,
             citations_by_case,
@@ -272,7 +634,12 @@ def eval(
             judge_model=settings.judge_model,
             trace_dir=run_dir,
             ci_seed=42,
+            judge_positions=selected_profile.judge_positions,
+            skip_deterministic_refusals=selected_profile.skip_deterministic_refusals,
         )
+        progress.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await progress
         report_data = json.loads((output_dir / "judge_report.json").read_text(encoding="utf-8"))
         summary = report_data["summary"]
         scorecard = Scorecard(
@@ -300,7 +667,8 @@ def eval(
         typer.echo(
             f"Evaluated {len(outputs)} cases; mean score "
             f"{summary['mean_score']:.4f}, pass rate {summary['pass_rate']:.4f}, "
-            f"judge unavailable {summary['judge_unavailable_count']}."
+            f"judge unavailable {summary['judge_unavailable_count']}, "
+            f"rubric skipped {summary['rubric_skipped_count']}."
         )
         typer.echo(f"Results: {output_dir}")
 
@@ -368,8 +736,8 @@ def report(
             scorecard=scorecard,
             judge_data=judge_data,
             changelog_data=changelog,
-            builder_model=run_config.get("builder_model", settings.default_model),
-            judge_model=run_config.get("judge_model", settings.judge_model),
+            builder_model=run_config.get("builder_model", settings.role_config("builder").model),
+            judge_model=run_config.get("judge_model", settings.role_config("judge").model),
         )
         report_path = run_dir / "report.md"
         report_path.write_text(markdown, encoding="utf-8")

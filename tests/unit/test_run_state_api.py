@@ -5,12 +5,14 @@ import pytest
 from starlette.testclient import TestClient
 
 from forgeai.api.main import app
-from forgeai.settings import Settings
+from forgeai.settings import Settings, get_settings
 
 
 @pytest.fixture
 def client():
-    return TestClient(app)
+    get_settings.cache_clear()
+    yield TestClient(app)
+    get_settings.cache_clear()
 
 
 def test_public_build_config_uses_central_settings(client: TestClient, monkeypatch):
@@ -138,6 +140,40 @@ def test_completed_with_warnings_run_state(client: TestClient, tmp_path: Path, m
     assert res.status_code == 200
     data = res.json()
     assert data["status"] == "completed_with_warnings"
+
+
+def test_degraded_stage_reason_is_returned(client: TestClient, tmp_path: Path, monkeypatch):
+    run_id = "test_run_degraded_stage"
+    run_dir = tmp_path / run_id
+    run_dir.mkdir()
+    (run_dir / "run_state.json").write_text(
+        json.dumps(
+            {
+                "run_id": run_id,
+                "status": "completed_with_warnings",
+                "stages": [
+                    {
+                        "name": "eval_generator",
+                        "status": "degraded",
+                        "degradation_reason": "eval set undersized: 18 valid of 20 required",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    from forgeai.api import main as api_main
+
+    monkeypatch.setattr(api_main, "_run_path", lambda _: run_dir)
+
+    response = client.get(f"/api/runs/{run_id}")
+
+    assert response.status_code == 200
+    assert response.json()["stages"][0]["status"] == "degraded"
+    assert (
+        response.json()["stages"][0]["degradation_reason"]
+        == "eval set undersized: 18 valid of 20 required"
+    )
 
 
 def test_completed_run_state(client: TestClient, tmp_path: Path, monkeypatch):

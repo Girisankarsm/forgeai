@@ -91,14 +91,18 @@ class IntakeInterviewerStage:
             Message(role="user", content=prompt_content),
         ]
 
+        role_config = settings.role_config("builder")
         llm_out = await structured_call(
             client=client,
             messages=messages,
             schema=IntakeLLMOutput,
-            model=settings.default_model,
+            model=role_config.model,
             stage=self.name,
             run_dir=run_dir,
             max_retries=settings.max_retries,
+            temperature=role_config.temperature,
+            timeout=role_config.timeout,
+            role="builder",
         )
 
         if isinstance(llm_out, StageFailure):

@@ -210,6 +210,7 @@ class StageStatus(StrEnum):
     PENDING = "pending"
     RUNNING = "running"
     DONE = "done"
+    DEGRADED = "degraded"
     FAILED = "failed"
     SKIPPED = "skipped"
 
@@ -220,6 +221,8 @@ class StageState(BaseModel):
     started_at: datetime | None = None
     finished_at: datetime | None = None
     error: str | None = None
+    error_code: str | None = None
+    degradation_reason: str | None = None
     input_hash: str | None = None
 
 
