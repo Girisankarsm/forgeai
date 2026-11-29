@@ -19,20 +19,6 @@ and a final report. It runs locally through Ollama.
 Demo A did not attach tools. Demo B attached `csv_lookup` and `calculator`,
 with no weather tool.
 
-## Core Requirements
-
-| # | Requirement | Status | Evidence |
-|---|---|---|---|
-| 1 | Intake interviewer; structured requirements; at most 5 questions | **Met** | [intake stage](src/forgeai/stages/intake.py) · [demo requirements](runs_final/demo_a_hr/requirements.json) |
-| 2 | Groundability guard | **Met** | [guard](src/forgeai/stages/groundability.py) · [HR result](runs_final/demo_a_hr/groundability.json) |
-| 3 | Agent generator: prompt, retrieval, tools, output contract | **Met** | [generator](src/forgeai/stages/generator.py) · [HR definition](runs_final/demo_a_hr/agent_final.json) · [ship definition](runs_final/demo_b_ship/agent_final.json) |
-| 4 | Generated eval set with answerable, refused and edge cases | **Partial** | [generator](src/forgeai/stages/eval_generator.py) · [eval stats](runs_final/demo_a_hr/eval_stats.json) · [warning](runs_final/demo_a_hr/eval_generation_warning.json); both demos missed the eval quotas |
-| 5 | Judge: grounded, correct, refusal, tool checks | **Partial** | [judge](src/forgeai/judge/judge_stage.py) · [HR report](runs_final/demo_a_hr/judge_report.json) · [ship report](runs_final/demo_b_ship/judge_report.json) |
-| 6 | Critic–optimizer loop with classification, targeted patches and logs | **Partial** | [optimizer](src/forgeai/optimizer/loop.py) · [changelog](runs_final/demo_b_ship/optimizer_changelog.json); no measured repair improvement is shown |
-| 7 | Honest final report and remaining-failure reporting | **Met** | [HR report](runs_final/demo_a_hr/report.md) · [ship report](runs_final/demo_b_ship/report.md) |
-| 8 | Runnable generic chat runner | **Met** | [chat runner](src/forgeai/runner/chat_runner.py) · [CLI](src/forgeai/cli/main.py) |
-| 9 | Two complete demos | **Partial** | [HR artifacts](runs_final/demo_a_hr) · [ship artifacts](runs_final/demo_b_ship); both miss required eval quotas |
-
 ## Quick Start
 
 Requires Python 3.11+, Ollama, and Node.js for the web UI.
