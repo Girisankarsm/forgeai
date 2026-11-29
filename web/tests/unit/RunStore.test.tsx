@@ -35,14 +35,14 @@ describe("Run Store & Active Run Context", () => {
     <RunProvider>{children}</RunProvider>
   );
 
-  it("restores active run from valid localStorage", () => {
+  it("does not restore an active run from localStorage on app start", () => {
     window.localStorage.setItem(
       "forge.activeRun",
       JSON.stringify({ runId: "run_stored_123", openedAt: 123456789 })
     );
 
     const { result } = renderHook(() => useActiveRun(), { wrapper });
-    expect(result.current.activeRunId).toBe("run_stored_123");
+    expect(result.current.activeRunId).toBeNull();
   });
 
   it("handles corrupt localStorage value safely without throwing", () => {
@@ -116,5 +116,16 @@ describe("Run Store & Active Run Context", () => {
 
     expect(window.sessionStorage.getItem("forgeai.pendingIntakeRun")).toBeNull();
     expect(window.localStorage.getItem("forge.activeRun")).toBeNull();
+  });
+
+  it("clears a matching pending-intake key even when the closed run is not active", () => {
+    window.sessionStorage.setItem("forgeai.pendingIntakeRun", "run_stale");
+    const { result } = renderHook(() => useActiveRun(), { wrapper });
+
+    act(() => {
+      result.current.closeRun("run_stale");
+    });
+
+    expect(window.sessionStorage.getItem("forgeai.pendingIntakeRun")).toBeNull();
   });
 });

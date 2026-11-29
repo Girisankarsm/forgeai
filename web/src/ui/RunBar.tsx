@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { useActiveRun } from "../context/RunContext";
 import SourceBadge from "./SourceBadge";
@@ -8,7 +7,6 @@ export default function RunBar() {
   const { activeRunId, pinnedRuns, activeRunMeta, setActiveRunId, closeRun } = useActiveRun();
   const navigate = useNavigate();
   const location = useLocation();
-  const [confirmingClose, setConfirmingClose] = useState(false);
 
   if (!activeRunId && pinnedRuns.length === 0) {
     return null;
@@ -16,20 +14,8 @@ export default function RunBar() {
 
   const currentTab = location.pathname.split("/")[1] || "build";
   const status = activeRunMeta?.status || "pending";
-  const isRunning = status === "running" || status === "paused";
-
-  const handleClose = () => {
-    if (isRunning) {
-      setConfirmingClose(true);
-      return;
-    }
-    executeClose();
-  };
-
   const executeClose = () => {
-    if (!activeRunId) return;
-    closeRun(activeRunId);
-    setConfirmingClose(false);
+    if (activeRunId) closeRun(activeRunId);
     navigate("/brief");
   };
 
@@ -156,26 +142,10 @@ export default function RunBar() {
 
       {/* Right Actions: Close Run */}
       <div className="flex items-center gap-2">
-        {activeRunId && confirmingClose ? (
-          <div className="flex items-center gap-2 bg-rose-50 border border-rose-600 px-2 py-1">
-            <span className="text-11 text-rose-800 font-bold">Close active run?</span>
-            <button
-              onClick={executeClose}
-              className="px-2 py-0.5 text-10 font-bold uppercase bg-rose-600 text-white hover:bg-rose-700"
-            >
-              Yes, Close
-            </button>
-            <button
-              onClick={() => setConfirmingClose(false)}
-              className="px-2 py-0.5 text-10 font-bold uppercase bg-paper border border-ink hover:bg-surface"
-            >
-              Cancel
-            </button>
-          </div>
-        ) : activeRunId ? (
+        {activeRunId ? (
           <Button
             variant="secondary"
-            onClick={handleClose}
+            onClick={executeClose}
             className="!px-3 !py-1 text-11 uppercase"
             aria-label="Close active run"
           >

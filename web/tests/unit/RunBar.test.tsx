@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RunProvider } from "@/context/RunContext";
-import RunBar from "@/ui/RunBar";
+import Shell from "@/Shell";
 
 class MockEventSource {
   constructor(_url: string) {}
@@ -85,10 +85,12 @@ describe("RunBar", () => {
     render(
       <MemoryRouter initialEntries={["/build/run_queued_stale"]}>
         <RunProvider>
-          <Routes>
-            <Route path="/build/:runId" element={<RunBar />} />
-            <Route path="/brief" element={<h1>Brief page</h1>} />
-          </Routes>
+          <Shell>
+            <Routes>
+              <Route path="/build/:runId" element={<div />} />
+              <Route path="/brief" element={<h1>Brief page</h1>} />
+            </Routes>
+          </Shell>
         </RunProvider>
       </MemoryRouter>,
     );
@@ -103,5 +105,34 @@ describe("RunBar", () => {
       expect.objectContaining({ runId: "run_other" }),
     ]);
     expect(window.sessionStorage.getItem("forgeai.pendingIntakeRun")).toBeNull();
+  });
+
+  it("closes a running run without a cancellation confirmation", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
+        Promise.resolve(
+          new Response(JSON.stringify({ status: "running" }), { status: 200 }),
+        ),
+      ),
+    );
+    render(
+      <MemoryRouter initialEntries={["/build/run_queued_stale"]}>
+        <RunProvider>
+          <Shell>
+            <Routes>
+              <Route path="/build/:runId" element={<div />} />
+              <Route path="/brief" element={<h1>Brief page</h1>} />
+            </Routes>
+          </Shell>
+        </RunProvider>
+      </MemoryRouter>,
+    );
+
+    await user.click(await screen.findByRole("button", { name: "Close active run" }));
+
+    expect(await screen.findByRole("heading", { name: "Brief page" })).toBeInTheDocument();
+    expect(screen.queryByText("Close active run?")).not.toBeInTheDocument();
   });
 });

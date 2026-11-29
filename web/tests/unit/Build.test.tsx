@@ -217,9 +217,56 @@ describe("02 Build Page", () => {
       expect(screen.getByText("optimizer").parentElement).toHaveTextContent("- · 20 tokens");
     });
     expect(screen.getByText("optimizer").parentElement).not.toHaveTextContent(/\\d{6,}\\.\\d+s/);
+    expect(screen.getByText("Elapsed").nextElementSibling).toHaveTextContent("-");
   });
 
-  it("clears a replayed stage error when a retry starts", async () => {
+  it("shows a queued run with no activity as not started, without a stale error card", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL) =>
+        Promise.resolve(
+          new Response(
+            JSON.stringify(
+              String(input).endsWith("/trace")
+                ? [{ event: "stage_failed", data: { stage: "eval_generator", error: "Old error." } }]
+                : { status: "queued", stages: [] },
+            ),
+            { status: 200 },
+          ),
+        ),
+      ),
+    );
+    renderBuild();
+
+    expect(await screen.findByRole("heading", { name: "Not started" })).toBeInTheDocument();
+    expect(screen.getByText("NOT STARTED")).toBeInTheDocument();
+    expect(screen.queryByText("Old error.")).not.toBeInTheDocument();
+    expect(screen.queryByRole("log", { name: /furnace log/i })).not.toBeInTheDocument();
+  });
+
+  it("shows an interrupted run with no activity as interrupted", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL) =>
+        Promise.resolve(
+          new Response(
+            JSON.stringify(
+              String(input).endsWith("/trace")
+                ? []
+                : { status: "interrupted", stages: [] },
+            ),
+            { status: 200 },
+          ),
+        ),
+      ),
+    );
+    renderBuild();
+
+    expect(await screen.findByRole("heading", { name: "Interrupted" })).toBeInTheDocument();
+    expect(screen.getByText("INTERRUPTED")).toBeInTheDocument();
+  });
+
+  it("keeps stage errors aligned with run state and clears them when a retry starts", async () => {
     let status = "failed";
     vi.stubGlobal(
       "fetch",
@@ -258,7 +305,8 @@ describe("02 Build Page", () => {
       });
     });
     expect(await screen.findByText("Stage eval_generator Failed")).toBeInTheDocument();
-    expect(await screen.findByText("Actual stage error.")).toBeInTheDocument();
+    expect(screen.getAllByText("Previous stage error.").length).toBeGreaterThan(0);
+    expect(screen.queryByText("Actual stage error.")).not.toBeInTheDocument();
 
     status = "running";
     await act(async () => {

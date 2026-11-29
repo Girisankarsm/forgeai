@@ -30,7 +30,7 @@ interface StageTelemetry {
 interface TraceTelemetry {
   tokensUsed: number;
   latencyMs: number;
-  elapsedMs: number;
+  elapsedMs: number | null;
   stages: Record<string, StageTelemetry>;
 }
 
@@ -127,9 +127,9 @@ function summarizeTrace(value: unknown): TraceTelemetry {
     tokensUsed,
     latencyMs,
     elapsedMs:
-      Number.isFinite(firstTimestamp) && lastTimestamp >= firstTimestamp
+      Number.isFinite(firstTimestamp) && lastTimestamp > firstTimestamp
         ? (lastTimestamp - firstTimestamp) * 1000
-        : 0,
+        : null,
     stages,
   };
 }
@@ -234,6 +234,19 @@ export default function Build() {
       status: "pending",
     };
   const activeStageIdx = Math.max(1, safeStages.findIndex((s) => s.id === activeStage.id) + 1);
+  const hasStageActivity = safeStages.some((stage) => stage.status !== "pending");
+  const hasTraceActivity =
+    traceTotals !== null &&
+    (traceTotals.tokensUsed > 0 ||
+      traceTotals.latencyMs > 0 ||
+      traceTotals.elapsedMs !== null ||
+      Object.values(traceTotals.stages).some(
+        (stage) => stage.durationKnown || stage.tokensUsed > 0,
+      ));
+  const staleWithoutActivity =
+    (runStatus === "queued" || runStatus === "interrupted") &&
+    !hasStageActivity &&
+    !hasTraceActivity;
   const intakeNote =
     autoMode
       ? "Auto mode: no questions asked."
@@ -330,6 +343,25 @@ export default function Build() {
         </p>
         <div className="flex gap-3">
           <Link to="/brief"><Button variant="primary">Start a Build</Button></Link>
+          <Link to="/archive"><Button variant="secondary">Open Archive</Button></Link>
+        </div>
+      </div>
+    );
+  }
+
+  if (staleWithoutActivity) {
+    const queued = runStatus === "queued";
+    return (
+      <div className="flex flex-col items-center justify-center gap-4 py-20 text-center">
+        <Tag label={queued ? "NOT STARTED" : "INTERRUPTED"} variant="outline" />
+        <h1 className="font-display font-bold text-24 uppercase text-ink">
+          {queued ? "Not started" : "Interrupted"}
+        </h1>
+        <p className="max-w-md font-mono text-14 text-ink-soft">
+          No build activity was recorded for this run.
+        </p>
+        <div className="flex gap-3">
+          <Link to="/brief"><Button variant="primary">Open Brief</Button></Link>
           <Link to="/archive"><Button variant="secondary">Open Archive</Button></Link>
         </div>
       </div>
@@ -557,7 +589,9 @@ export default function Build() {
             <div className="flex justify-between font-mono text-11 uppercase tracking-widest border-t border-ink pt-3">
               <span className="text-ink-soft">Elapsed</span>
               <span className="font-bold text-ink">
-                {((traceTotals?.elapsedMs ?? 0) / 1000).toFixed(1)}s
+                {traceTotals?.elapsedMs !== null && traceTotals?.elapsedMs !== undefined
+                  ? `${(traceTotals.elapsedMs / 1000).toFixed(1)}s`
+                  : "-"}
               </span>
             </div>
             {traceTotals &&

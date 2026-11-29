@@ -14,7 +14,8 @@ interface ArchivedRun {
   date: string;
   builderModel: string;
   judgeModel: string;
-  score: number;
+  score: number | null;
+  hasScorecard: boolean;
   status:
     | "queued"
     | "running"
@@ -33,12 +34,13 @@ export default function Archive() {
   const [selectedForCompare, setSelectedForCompare] = useState<string[]>([]);
   const [showCompareModal, setShowCompareModal] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+  const [showUnfinishedRuns, setShowUnfinishedRuns] = useState(false);
 
   const fetchRuns = () => {
     setLoading(true);
     fetchJson(`${API_BASE}/runs`)
-      .then((data) => {
-        const parsed = jsonArray(data).flatMap((run): ArchivedRun[] => {
+      .then(async (data) => {
+        const parsed = jsonArray(data).flatMap((run): Omit<ArchivedRun, "hasScorecard">[] => {
           if (!isJsonObject(run)) return [];
           const status = jsonString(run.status, "interrupted");
           if (
@@ -62,13 +64,28 @@ export default function Archive() {
               date: jsonString(run.date),
               builderModel: jsonString(run.builderModel),
               judgeModel: jsonString(run.judgeModel),
-              score: jsonNumber(run.score),
+              score:
+                typeof run.score === "number" && Number.isFinite(run.score)
+                  ? jsonNumber(run.score)
+                  : null,
               status: status as ArchivedRun["status"],
               hasAgent: run.hasAgent === true,
             },
           ];
         });
-        setRuns(parsed);
+        const withScorecards = await Promise.all(
+          parsed.map(async (run): Promise<ArchivedRun> => {
+            const response = await fetch(`${API_BASE}/runs/${run.id}/scorecard`);
+            if (response.status === 404) {
+              return { ...run, hasScorecard: false, score: null };
+            }
+            if (!response.ok) {
+              throw new Error(`Could not check scorecard for ${run.id} (${response.status}).`);
+            }
+            return { ...run, hasScorecard: true };
+          }),
+        );
+        setRuns(withScorecards);
       })
       .catch((error: unknown) => {
         console.warn("Could not load archived runs:", error);
@@ -87,9 +104,17 @@ export default function Archive() {
     );
   };
 
-  const filteredRuns = runs.filter((r) =>
-    r.brief.toLowerCase().includes(searchQuery.toLowerCase()) || r.id.toLowerCase().includes(searchQuery.toLowerCase())
+  const matchingRuns = runs.filter((r) =>
+    r.brief.toLowerCase().includes(searchQuery.toLowerCase()) ||
+    r.id.toLowerCase().includes(searchQuery.toLowerCase()),
   );
+  const filteredRuns = matchingRuns
+    .filter((run) => showUnfinishedRuns || run.hasScorecard)
+    .sort((a, b) => {
+      if (a.hasScorecard !== b.hasScorecard) return a.hasScorecard ? -1 : 1;
+      return b.date.localeCompare(a.date);
+    });
+  const unfinishedHidden = matchingRuns.filter((run) => !run.hasScorecard).length;
 
   return (
     <div className="flex flex-col gap-8 py-4">
@@ -131,9 +156,22 @@ export default function Archive() {
           aria-label="Filter archived runs"
           className="w-full max-w-md px-4 py-2 border-2 border-ink bg-surface font-mono text-13 text-ink focus:outline-none"
         />
-        <span className="font-mono text-12 text-ink-soft">
-          Showing {filteredRuns.length} of {runs.length} runs on disk
-        </span>
+        <div className="flex flex-col items-end gap-2">
+          <label className="flex items-center gap-2 font-mono text-11 text-ink-soft">
+            <input
+              type="checkbox"
+              checked={showUnfinishedRuns}
+              onChange={(event) => setShowUnfinishedRuns(event.target.checked)}
+            />
+            Show unfinished runs
+          </label>
+          <span className="font-mono text-12 text-ink-soft">
+            Showing {filteredRuns.length} of {matchingRuns.length} runs
+            {!showUnfinishedRuns && unfinishedHidden > 0
+              ? ` (${unfinishedHidden} unfinished hidden)`
+              : ""}
+          </span>
+        </div>
       </div>
 
       {/* Runs Table */}
@@ -144,7 +182,11 @@ export default function Archive() {
           </div>
         ) : filteredRuns.length === 0 ? (
           <div className="py-12 text-center font-mono text-14 text-ink-soft flex flex-col items-center gap-3">
-            <span>Zero runs found on disk.</span>
+            <span>
+              {matchingRuns.length > 0 && !showUnfinishedRuns
+                ? "No scored runs match. Show unfinished runs to see unscored runs."
+                : "Zero runs found on disk."}
+            </span>
             <Link to="/">
               <Button variant="primary">Ignite First Build ↵</Button>
             </Link>
@@ -167,7 +209,18 @@ export default function Archive() {
               </div>
 
               <div className="flex items-center gap-3">
-                <Tag label={`${run.score * 100}%`} variant={run.score >= 0.7 ? "default" : "outline"} />
+                <Tag
+                  label={
+                    run.hasScorecard && run.score !== null
+                      ? `${(run.score * 100).toFixed(1)}%`
+                      : "Not scored"
+                  }
+                  variant={
+                    run.hasScorecard && run.score !== null && run.score >= 0.7
+                      ? "default"
+                      : "outline"
+                  }
+                />
                 <Tag label={run.status.toUpperCase()} />
                 <span className="font-mono text-12 text-ink-soft">{run.date}</span>
                 <Link to={`/verdict/${run.id}`}>

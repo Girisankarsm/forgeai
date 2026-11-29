@@ -90,10 +90,6 @@ export function useSSE(runId: string | null) {
   const [intakeQuestions, setIntakeQuestions] = useState<IntakeQuestion[]>([]);
   const [intakeAnswers, setIntakeAnswers] = useState<Record<string, string>>({});
   const eventSourceRef = useRef<EventSource | null>(null);
-  const liveFailureRef = useRef<{
-    stage: string;
-    alert: AlertState;
-  } | null>(null);
 
   useEffect(() => {
     if (!runId) return;
@@ -255,9 +251,7 @@ export function useSSE(runId: string | null) {
       });
       setStages(nextStages);
       setStageFailure(
-        liveFailureRef.current
-          ? liveFailureRef.current
-          : currentFailureStage && failedStageState
+        status === "failed" && currentFailureStage && failedStageState
           ? {
               stage: currentFailureStage,
               alert: {
@@ -302,7 +296,6 @@ export function useSSE(runId: string | null) {
     }, 2000);
 
     const handleStageProgress = () => {
-      liveFailureRef.current = null;
       refreshCanonicalState();
     };
 
@@ -311,26 +304,7 @@ export function useSSE(runId: string | null) {
     es.addEventListener("stage_skipped", handleStageProgress);
 
     // Stage Failed event from Orchestrator
-    es.addEventListener("stage_failed", (e: MessageEvent) => {
-      const data = parseData(e);
-      const stage =
-        typeof data.stage === "string"
-          ? data.stage
-          : typeof data.stage_id === "string"
-            ? data.stage_id
-            : "unknown";
-      liveFailureRef.current = {
-        stage,
-        alert: {
-          level: "error",
-          title: `Stage ${stage} Failed`,
-          message:
-            typeof data.error === "string" && data.error.trim()
-              ? data.error
-              : "Stage execution encountered an unhandled error.",
-        },
-      };
-      setStageFailure(liveFailureRef.current);
+    es.addEventListener("stage_failed", () => {
       refreshCanonicalState();
     });
 

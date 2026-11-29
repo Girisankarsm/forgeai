@@ -54,10 +54,7 @@ function safeSetStorage(key: string, value: unknown): void {
 const RunContext = createContext<RunContextValue | null>(null);
 
 export function RunProvider({ children }: { children: React.ReactNode }) {
-  const [activeRunId, setActiveRunIdState] = useState<string | null>(() => {
-    const saved = safeGetStorage<{ runId?: string } | null>(STORAGE_KEY_ACTIVE, null);
-    return saved?.runId ?? null;
-  });
+  const [activeRunId, setActiveRunIdState] = useState<string | null>(null);
 
   const [pinnedRuns, setPinnedRuns] = useState<PinnedRun[]>(() => {
     const saved = safeGetStorage<PinnedRun[]>(STORAGE_KEY_PINNED, []);
@@ -130,13 +127,13 @@ export function RunProvider({ children }: { children: React.ReactNode }) {
         } catch {
           // Storage may be unavailable in restricted browser contexts.
         }
-        try {
-          if (window.sessionStorage?.getItem(STORAGE_KEY_PENDING_INTAKE) === runIdToClose) {
-            window.sessionStorage.removeItem(STORAGE_KEY_PENDING_INTAKE);
-          }
-        } catch {
-          // Session storage may be unavailable in restricted browser contexts.
+      }
+      try {
+        if (window.sessionStorage?.getItem(STORAGE_KEY_PENDING_INTAKE) === runIdToClose) {
+          window.sessionStorage.removeItem(STORAGE_KEY_PENDING_INTAKE);
         }
+      } catch {
+        // Session storage may be unavailable in restricted browser contexts.
       }
       return true;
     },
