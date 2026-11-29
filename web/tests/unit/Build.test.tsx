@@ -146,6 +146,8 @@ describe("02 Build Page", () => {
                     review_requirements: false,
                     intake_source: "user",
                     intake_question_count: 1,
+                    intake_questions: [{ id: "scope", question: "Which policies are in scope?" }],
+                    intake_answers: { scope: "Leave policies only." },
                   },
             ),
             { status: 200 },
@@ -166,11 +168,13 @@ describe("02 Build Page", () => {
       "75000",
     );
     expect(
-      await screen.findByText("Checkpoint skipped. Human review is disabled for this run."),
+      await screen.findByText("Human review off, checkpoint skipped."),
     ).toBeInTheDocument();
     expect(
       screen.getByText("Interactive intake: 1 clarifying question answered by the user."),
     ).toBeInTheDocument();
+    expect(screen.getByText("Q: Which policies are in scope?")).toBeInTheDocument();
+    expect(screen.getByText("A: Leave policies only.")).toBeInTheDocument();
     expect(await screen.findByText("Agent: Test Policy Agent")).toBeInTheDocument();
     expect(screen.getByText("1.3s")).toBeInTheDocument();
     expect(screen.getByText("MODEL TIME (SUM OF CALLS)")).toBeInTheDocument();
@@ -189,7 +193,14 @@ describe("02 Build Page", () => {
           new Response(
             JSON.stringify(
               String(input).endsWith("/trace")
-                ? []
+                ? status === "failed"
+                  ? [
+                      {
+                        event: "stage_failed",
+                        data: { stage: "eval_generator", error: "Actual stage error." },
+                      },
+                    ]
+                  : [{ event: "stage_started", data: { stage: "eval_generator" } }]
                 : {
                     status,
                     failed_stage: status === "failed" ? "eval_generator" : null,
@@ -208,10 +219,11 @@ describe("02 Build Page", () => {
     await act(async () => {
       latestEventSource?.emit("stage_failed", {
         stage: "eval_generator",
-        error: "Previous stage error.",
+        error: "Actual stage error.",
       });
     });
     expect(await screen.findByText("Stage eval_generator Failed")).toBeInTheDocument();
+    expect(await screen.findByText("Actual stage error.")).toBeInTheDocument();
 
     status = "running";
     await act(async () => {
@@ -247,10 +259,11 @@ describe("02 Build Page", () => {
     renderBuild();
 
     expect(
-      await screen.findByText("Auto mode: no questions asked. Assumptions recorded below."),
+      await screen.findByText("No clarifying questions needed."),
     ).toBeInTheDocument();
+    expect(screen.queryByText(/Auto mode: no questions asked/i)).not.toBeInTheDocument();
     expect(
-      await screen.findByText("Checkpoint skipped. Human review is disabled for this run."),
+      await screen.findByText("Human review off, checkpoint skipped."),
     ).toBeInTheDocument();
     expect(await screen.findByText("The policies are current.")).toBeInTheDocument();
     expect(
@@ -282,13 +295,96 @@ describe("02 Build Page", () => {
     renderBuild();
 
     expect(
-      await screen.findByText("Auto mode: defaults used for 2 clarifying questions."),
+      await screen.findByText("Defaults applied to 2 clarifying questions."),
     ).toBeInTheDocument();
     expect(
       await screen.findByText(
         "Human review enabled. Review synthesized topics before agent generation.",
       ),
     ).toBeInTheDocument();
+  });
+
+  it("hydrates the latest stage and clears an earlier failure from persisted events", async () => {
+    const stages = [
+      { name: "intake", status: "done" },
+      { name: "groundability", status: "done" },
+      { name: "generator", status: "done" },
+      { name: "eval_generator", status: "running" },
+    ];
+    const trace = [
+      { event: "stage_failed", data: { stage: "groundability", error: "Old failure." } },
+      { event: "stage_started", data: { stage: "groundability" } },
+      { event: "stage_done", data: { stage: "groundability" } },
+      { event: "stage_started", data: { stage: "generator" } },
+      { event: "stage_done", data: { stage: "generator" } },
+      { event: "stage_started", data: { stage: "eval_generator" } },
+    ];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL) =>
+        Promise.resolve(
+          new Response(
+            JSON.stringify(
+              String(input).endsWith("/trace")
+                ? trace
+                : {
+                    status: "running",
+                    state: { current_stage: "eval_generator", stages },
+                    stages,
+                    failed_stage: null,
+                    failed_reason: null,
+                  },
+            ),
+            { status: 200 },
+          ),
+        ),
+      ),
+    );
+    renderBuild();
+
+    expect(await screen.findByRole("heading", { name: "Stage 04: Eval Generator" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Eval Generator: in progress" }),
+    ).toHaveAttribute("aria-current", "step");
+    expect(screen.queryByText("Stage groundability Failed")).not.toBeInTheDocument();
+    expect(screen.queryByText("Old failure.")).not.toBeInTheDocument();
+  });
+
+  it("does not show a stage error after every stage has completed", async () => {
+    const stages = [
+      "intake",
+      "groundability",
+      "generator",
+      "eval_generator",
+      "optimizer",
+    ].map((name) => ({ name, status: "done" }));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL) =>
+        Promise.resolve(
+          new Response(
+            JSON.stringify(
+              String(input).endsWith("/trace")
+                ? [
+                    {
+                      event: "stage_failed",
+                      data: { stage: "groundability", error: "Recovered failure." },
+                    },
+                    { event: "stage_started", data: { stage: "groundability" } },
+                    { event: "stage_done", data: { stage: "groundability" } },
+                  ]
+                : { status: "completed", stages },
+            ),
+            { status: 200 },
+          ),
+        ),
+      ),
+    );
+    renderBuild();
+
+    expect(await screen.findByRole("heading", { name: "Complete" })).toBeInTheDocument();
+    expect(screen.queryByText("Stage groundability Failed")).not.toBeInTheDocument();
+    expect(screen.queryByText("Recovered failure.")).not.toBeInTheDocument();
   });
 
   it("opens cancel confirmation modal when cancel button is clicked", async () => {

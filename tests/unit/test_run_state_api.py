@@ -235,7 +235,11 @@ def test_run_state_returns_persisted_budget_and_intake_metadata(
         json.dumps(
             {
                 "source": "auto_default",
-                "questions": [{"id": "q1"}, {"id": "q2"}],
+                "questions": [
+                    {"id": "q1", "question": "Question one?"},
+                    {"id": "q2", "question": "Question two?"},
+                ],
+                "answers": {"q1": "Answer one.", "q2": "Answer two."},
             }
         ),
         encoding="utf-8",
@@ -252,6 +256,11 @@ def test_run_state_returns_persisted_budget_and_intake_metadata(
     assert data["review_requirements"] is False
     assert data["intake_source"] == "auto_default"
     assert data["intake_question_count"] == 2
+    assert data["intake_questions"] == [
+        {"id": "q1", "question": "Question one?"},
+        {"id": "q2", "question": "Question two?"},
+    ]
+    assert data["intake_answers"] == {"q1": "Answer one.", "q2": "Answer two."}
 
 
 def test_scorecard_includes_eval_generation_warning(

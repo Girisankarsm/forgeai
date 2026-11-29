@@ -132,6 +132,8 @@ export default function Build() {
     reviewRequirements,
     intakeSource,
     intakeQuestionCount,
+    intakeQuestions,
+    intakeAnswers,
   } = useSSE(runId || null);
   const cancelled = runStatus === "cancelled";
   const interrupted = runStatus === "interrupted";
@@ -197,22 +199,26 @@ export default function Build() {
   const intakeCompleted = safeStages.some(
     (stage) => stage.id === "intake" && (stage.status === "done" || stage.status === "degraded"),
   );
-  const activeStage = safeStages.find((s) => s.status === "current") || safeStages[0] || {
-    id: "intake",
-    label: "Intake",
-    status: "pending",
-  };
+  const activeStage =
+    safeStages.find((stage) => stage.status === "current") ||
+    safeStages.find((stage) => stage.status === "pending") ||
+    safeStages.find((stage) => stage.status === "failed") ||
+    safeStages[safeStages.length - 1] || {
+      id: "intake",
+      label: "Intake",
+      status: "pending",
+    };
   const activeStageIdx = Math.max(1, safeStages.findIndex((s) => s.id === activeStage.id) + 1);
   const intakeNote =
     intakeSource === "auto_default"
       ? intakeQuestionCount === 0
-        ? "Auto mode: no questions asked. Assumptions recorded below."
+        ? "No clarifying questions needed."
         : intakeQuestionCount !== null
-          ? `Auto mode: defaults used for ${intakeQuestionCount} clarifying question${intakeQuestionCount === 1 ? "" : "s"}.`
-          : "Auto mode: defaults used. Assumptions recorded below."
+          ? `Defaults applied to ${intakeQuestionCount} clarifying question${intakeQuestionCount === 1 ? "" : "s"}.`
+          : "Default answers were applied."
       : intakeSource === "user"
         ? intakeQuestionCount === 0
-          ? "Interactive intake: no clarifying questions were needed."
+          ? "No clarifying questions needed."
           : intakeQuestionCount !== null
             ? `Interactive intake: ${intakeQuestionCount} clarifying question${intakeQuestionCount === 1 ? "" : "s"} answered by the user.`
             : "Interactive intake completed."
@@ -559,6 +565,18 @@ export default function Build() {
               <span role="status" className="text-ink-soft">
                 {intakeNote}
               </span>
+              {intakeSource === "user" && intakeQuestions.length > 0 && (
+                <ul aria-label="Intake questions and answers" className="flex flex-col gap-2">
+                  {intakeQuestions.map(({ id, question }) => (
+                    <li key={id} className="flex flex-col gap-1">
+                      <span className="font-bold text-ink">Q: {question}</span>
+                      <span className="text-ink-soft">
+                        A: {intakeAnswers[id] || "No answer recorded."}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
               {requirementsError ? (
                 <span role="alert" className="text-ember-text">
                   Requirements could not be loaded: {requirementsError}
@@ -585,15 +603,15 @@ export default function Build() {
               Requirements Checkpoint
             </span>
             <p className="font-mono text-11 text-ink-soft">
-              {reqApproved
+              {reviewRequirements === false
+                ? "Human review off, checkpoint skipped."
+                : reqApproved
                 ? "✓ Requirements approved by human reviewer."
                 : (checkpoint?.paused || showCheckpoint)
                 ? "⏸ Paused at checkpoint. Review synthesized requirements and approve to continue."
                 : reviewRequirements === true
                   ? "Human review enabled. Review synthesized topics before agent generation."
-                  : reviewRequirements === false
-                    ? "Checkpoint skipped. Human review is disabled for this run."
-                    : "Loading checkpoint settings..."}
+                  : "Loading checkpoint settings..."}
             </p>
 
             {/* Checkpoint Requirements Details Drawer */}

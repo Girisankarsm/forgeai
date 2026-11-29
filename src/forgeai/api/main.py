@@ -815,6 +815,10 @@ async def get_run(run_id: str) -> dict[str, Any]:
             else None
         ),
         "intake_question_count": len(questions) if isinstance(questions, list) else 0,
+        "intake_questions": questions if isinstance(questions, list) else [],
+        "intake_answers": (
+            dialogue.get("answers") if isinstance(dialogue.get("answers"), dict) else {}
+        ),
     }
 
 
