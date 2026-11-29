@@ -1,0 +1,56 @@
+{
+  "run_id": "seeded_defect_hr",
+  "iterations": [
+    {
+      "iteration": 0,
+      "score_mean": 0.7396253387533875,
+      "score_ci_low": 0.5391695962082381,
+      "score_ci_high": 0.8629555167798162,
+      "n_cases": 26,
+      "n_passed": 19,
+      "pass_rate": 0.7307692307692307,
+      "n_failing": 7,
+      "judge_agreement": 0.89,
+      "judge_unavailable_count": 0,
+      "per_category": {
+        "other": 1,
+        "hallucination": 6
+      }
+    },
+    {
+      "iteration": 1,
+      "score_mean": 0.7310616951070609,
+      "score_ci_low": 0.5391695962082381,
+      "score_ci_high": 0.8629555167798162,
+      "n_cases": 26,
+      "n_passed": 19,
+      "pass_rate": 0.7307692307692307,
+      "n_failing": 7,
+      "judge_agreement": 0.884,
+      "judge_unavailable_count": 0,
+      "per_category": {
+        "other": 1,
+        "hallucination": 6
+      }
+    },
+    {
+      "iteration": 2,
+      "score_mean": 0.7396253387533875,
+      "score_ci_low": 0.5391695962082381,
+      "score_ci_high": 0.8629555167798162,
+      "n_cases": 26,
+      "n_passed": 19,
+      "pass_rate": 0.7307692307692307,
+      "n_failing": 7,
+      "judge_agreement": 0.89,
+      "judge_unavailable_count": 0,
+      "per_category": {
+        "other": 1,
+        "hallucination": 6
+      }
+    }
+  ],
+  "final_score": 0.7307692307692307,
+  "final_mean_score": 0.7396253387533875,
+  "ci_seed": 42
+}

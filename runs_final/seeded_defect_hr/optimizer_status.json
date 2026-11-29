@@ -1,0 +1,5 @@
+{
+  "rounds_configured": 2,
+  "rounds_run": 2,
+  "stop_reason": "no_measured_improvement"
+}

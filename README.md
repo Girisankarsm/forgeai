@@ -51,6 +51,10 @@ Run: `runs_final/demo_b_ship`. Built with an earlier code version and ended `com
 | 95% Wilson interval | 64.0% to 94.8% |
 | Judge agreement | 0.24 (low) |
 
+## Seeded-defect test
+
+The deliberately damaged HR agent remained at 0.7308 (19/26) pass rate before and after optimization; both patches were rolled back. This demonstrates failure classification and rollback, not repair. See [docs/SEEDED_DEFECT.md](docs/SEEDED_DEFECT.md) for measurements and limitations.
+
 ## Groundability proof
 
 An accidental run mixed HR and supplier files. The guard found no leave or expense evidence and marked those topics unsupported. The agent then refused them. It is kept as `runs_old/mixed_corpus_guard_check`.
