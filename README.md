@@ -5,6 +5,10 @@ document-grounded agent with requirements, retrieval and tool settings, an outpu
 contract, generated evaluation cases, judge results, targeted optimization logs,
 and a final report. It runs locally through Ollama.
 
+## Demo Video
+
+[Watch the ForgeAI project demo](https://drive.google.com/file/d/1lTPAn_CDMiG63VoylT7YeHDvEAm8ZD1O/view?usp=sharing)
+
 ## Demo Results
 
 | Demo | Brief and documents | Result | Evidence |
