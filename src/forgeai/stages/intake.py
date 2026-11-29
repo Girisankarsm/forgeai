@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -45,6 +46,7 @@ class IntakeInput:
     documents: list[LoadedDocument] = field(default_factory=list)
     auto_mode: bool = True
     user_answers: dict[str, str] = field(default_factory=dict)
+    answer_callback: Callable[[list[IntakeQuestion]], dict[str, str]] | None = None
 
 
 @dataclass
@@ -109,18 +111,66 @@ class IntakeInterviewerStage:
         if isinstance(llm_out, StageFailure):
             raise RuntimeError(f"Intake failed: {llm_out.last_validation_error or llm_out.reason}")
         parsed = llm_out
-
-        assumptions: list[str] = []
         questions = parsed.questions[:5]
+        user_answers = dict(input.user_answers)
+        assumptions: list[str] = []
+
+        if not input.auto_mode and input.answer_callback is not None:
+            user_answers.update(input.answer_callback(questions))
+
+        if not input.auto_mode and user_answers:
+            known_question_ids = {question.id for question in questions}
+            unknown_answer_ids = user_answers.keys() - known_question_ids
+            if unknown_answer_ids:
+                raise ValueError(
+                    "Intake answers refer to unknown question IDs: "
+                    + ", ".join(sorted(unknown_answer_ids))
+                )
+
+            interview_answers = "\n".join(
+                f"- {question.question}\n  Answer: {user_answers[question.id]}"
+                for question in questions
+                if question.id in user_answers
+            )
+            refinement_messages = [
+                *messages,
+                Message(role="assistant", content=parsed.model_dump_json()),
+                Message(
+                    role="user",
+                    content=(
+                        "Revise the inferred requirements using these interview answers. "
+                        "Keep the scope grounded in the brief and documents.\n\n"
+                        f"Interview answers:\n{interview_answers}"
+                    ),
+                ),
+            ]
+            refined = await structured_call(
+                client=client,
+                messages=refinement_messages,
+                schema=IntakeLLMOutput,
+                model=role_config.model,
+                stage=self.name,
+                run_dir=run_dir,
+                max_retries=settings.max_retries,
+                temperature=role_config.temperature,
+                timeout=role_config.timeout,
+                role="builder",
+            )
+            if isinstance(refined, StageFailure):
+                raise RuntimeError(
+                    f"Intake answer refinement failed: "
+                    f"{refined.last_validation_error or refined.reason}"
+                )
+            parsed = refined
 
         # In auto mode, record default assumptions
         for q in questions:
             if input.auto_mode:
-                ans = input.user_answers.get(q.id) or q.default_assumption
+                ans = user_answers.get(q.id) or q.default_assumption
                 assumptions.append(f"Assumption for '{q.question}': {ans}")
             else:
-                if q.id in input.user_answers:
-                    assumptions.append(f"User clarification: {input.user_answers[q.id]}")
+                if q.id in user_answers:
+                    assumptions.append(f"User clarification: {user_answers[q.id]}")
 
         # Add profile warnings as open risks
         open_risks = list(doc_prof.warnings)

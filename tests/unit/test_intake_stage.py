@@ -94,6 +94,67 @@ async def test_intake_stage_auto_mode(tmp_path: Path):
 
 
 @pytest.mark.asyncio
+async def test_intake_stage_interview_callback_refines_requirements(tmp_path: Path):
+    fake_llm = FakeLLMClient()
+    initial_output = {
+        "questions": [
+            {
+                "id": "audience",
+                "question": "Who will use the HR assistant?",
+                "default_assumption": "HR staff",
+            },
+            {
+                "id": "tone",
+                "question": "What tone should responses use?",
+                "default_assumption": "Formal",
+            },
+        ],
+        "inferred_scope": "HR policy assistance",
+        "inferred_audience": "HR staff",
+        "inferred_tone": "Formal",
+        "candidate_must_answer": ["Leave policy"],
+        "candidate_must_refuse": [],
+    }
+    refined_output = {
+        **initial_output,
+        "inferred_audience": "Northwind Maritime shore staff",
+        "inferred_tone": "Clear and friendly",
+    }
+    fake_llm.enqueue_json(initial_output)
+    fake_llm.enqueue_json(refined_output)
+    answers: dict[str, str] = {}
+
+    def answer_questions(questions):
+        answers.update(
+            {
+                "audience": "The intended audience is Northwind Maritime shore staff.",
+                "tone": "Use a clear and friendly tone.",
+            }
+        )
+        return answers
+
+    out = await IntakeInterviewerStage().run(
+        IntakeInput(
+            brief="An assistant that answers HR policy questions.",
+            auto_mode=False,
+            answer_callback=answer_questions,
+        ),
+        run_dir=tmp_path,
+        client=fake_llm,
+        settings=Settings(),
+    )
+
+    assert len(fake_llm.calls) == 2
+    assert "Northwind Maritime shore staff" in fake_llm.calls[1]["messages"][-1]["content"]
+    assert out.requirements.audience == "Northwind Maritime shore staff"
+    assert out.requirements.tone == "Clear and friendly"
+    assert out.assumptions_applied == [
+        "User clarification: The intended audience is Northwind Maritime shore staff.",
+        "User clarification: Use a clear and friendly tone.",
+    ]
+
+
+@pytest.mark.asyncio
 async def test_intake_stage_resume_from_disk(tmp_path: Path):
     stage = IntakeInterviewerStage()
     fake_llm = FakeLLMClient()
