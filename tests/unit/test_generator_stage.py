@@ -110,7 +110,7 @@ async def test_agent_generator_attaches_only_valid_tools(tmp_path: Path):
 
     assert isinstance(agent_def, AgentDefinition)
     assert agent_def.refusal_policy.decline_template == (
-        "That isn't covered by these policy documents. Please contact HR."
+        "I can't help with that request."
     )
     assert agent_def.name == "BenefitsBot"
     assert agent_def.chunking.size == 256

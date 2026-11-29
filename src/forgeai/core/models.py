@@ -88,7 +88,7 @@ class ToolRef(BaseModel):
     requirement_ref: str
 
 
-DEFAULT_REFUSAL_TEXT = "That isn't covered by these policy documents. Please contact HR."
+DEFAULT_REFUSAL_TEXT = "I can't help with that request."
 
 
 class RefusalPolicy(BaseModel):

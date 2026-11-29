@@ -95,7 +95,57 @@ def test_suspicious_warning_uses_eval_set_size_not_only_judgeable_cases(tmp_path
 
     assert "### Evaluation Set Coverage" in report
     assert "**Cases**: 25" in report
-    assert "suspiciously perfect: eval set small or easy" not in report
+    assert "Suspiciously high pass rate" not in report
+
+
+def test_small_eval_set_wording_and_failure_ledger_include_failed_cases(tmp_path):
+    (tmp_path / "evalset.json").write_text(
+        json.dumps({"cases": [{"id": f"case-{index}"} for index in range(17)]}),
+        encoding="utf-8",
+    )
+    scorecard = Scorecard(
+        run_id="small-eval-report",
+        final_score=10 / 17,
+        iterations=[
+            IterationScore(
+                iteration=0,
+                score_mean=0.575,
+                score_ci_low=0.36,
+                score_ci_high=0.78,
+                n_cases=17,
+                n_passed=10,
+                n_failing=7,
+                judge_agreement=0.96,
+            )
+        ],
+    )
+
+    report = generate_markdown_report(
+        tmp_path,
+        "Test Agent",
+        scorecard=scorecard,
+        judge_data={
+            "cases": [
+                {
+                    "case_id": "case-014",
+                    "passed": False,
+                    "checks": [
+                        {
+                            "name": "refusal_specific",
+                            "passed": False,
+                            "reason": "Refusal-specific checks failed.",
+                        }
+                    ],
+                }
+            ]
+        },
+    )
+
+    assert "**Pass Rate**: **58.8%**" in report
+    assert "**Small eval set**" in report
+    assert "suspiciously perfect" not in report.lower()
+    assert "Suspiciously high pass rate" not in report
+    assert "| `case-014` | n/a | n/a | n/a | Refusal-specific checks failed. |" in report
 
 
 def test_report_uses_pass_rate_as_primary_and_recomputes_wilson_from_counts(tmp_path):

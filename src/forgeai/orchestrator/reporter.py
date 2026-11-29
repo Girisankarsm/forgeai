@@ -125,18 +125,28 @@ def generate_markdown_report(
             "rubric judge and were excluded from final scoring.\n"
         )
 
-    # 2b. Suspiciously-perfect warning (never hidden, always honest)
-    if pass_rate >= 0.95 or eval_case_count < 20:
+    # Keep eval-set-size context distinct from a suspiciously high pass rate.
+    if eval_case_count < 20:
+        lines.extend(
+            [
+                "",
+                "> [!NOTE]",
+                f"> **Small eval set**: only {eval_case_count} eval-set cases. "
+                "Interpret the pass rate cautiously and consider adding more diverse, "
+                "adversarial, and multi-document cases.",
+            ]
+        )
+
+    if pass_rate >= 0.95:
         lines.extend(
             [
                 "",
                 "> [!WARNING]",
-                f"> **suspiciously perfect: eval set small or easy** — pass rate = "
+                f"> **Suspiciously high pass rate** — pass rate = "
                 f"{pass_rate * 100:.1f}% with "
                 f"{eval_case_count} eval-set cases and {n_cases_total} judgeable cases. "
-                "The eval set may be too small or too easy. Consider adding more diverse, "
-                "adversarial, "
-                "and multi-document cases before treating this as a trustworthy result.",
+                "Review the evaluation set for sufficient diversity before treating this "
+                "as a trustworthy result.",
             ]
         )
 
@@ -218,8 +228,14 @@ def generate_markdown_report(
         failing_cases = [
             c
             for c in judge_data["cases"]
-            if isinstance(c.get("final_score"), (int, float))
-            and (c.get("passed") is False or c["final_score"] < 0.70)
+            if isinstance(c, dict)
+            and (
+                c.get("passed") is False
+                or (
+                    isinstance(c.get("final_score"), (int, float))
+                    and c["final_score"] < 0.70
+                )
+            )
             and not c.get("judge_unavailable")
         ]
         lines.extend(
@@ -238,17 +254,22 @@ def generate_markdown_report(
             raw_judge_outputs: list[tuple[str, Any]] = []
             for fc in failing_cases:
                 cid = fc.get("case_id", "")
-                det = fc.get("det_score", 0.0)
-                rub = fc.get("rub_score", 0.0)
-                fin = fc.get("final_score", 0.0)
+                det = fc.get("det_score")
+                rub = fc.get("rub_score")
+                fin = fc.get("final_score")
+                det_display = f"{det:.2f}" if isinstance(det, (int, float)) else "n/a"
+                rub_display = f"{rub:.2f}" if isinstance(rub, (int, float)) else "n/a"
+                fin_display = f"**{fin:.2f}**" if isinstance(fin, (int, float)) else "n/a"
                 # find failing check reason
                 failed_reasons = [
                     ch.get("reason", "")
                     for ch in fc.get("checks", [])
-                    if not ch.get("passed", True)
+                    if isinstance(ch, dict) and not ch.get("passed", True)
                 ]
                 reason_str = "; ".join(failed_reasons) or "Overall score below threshold"
-                lines.append(f"| `{cid}` | {det:.2f} | {rub:.2f} | **{fin:.2f}** | {reason_str} |")
+                lines.append(
+                    f"| `{cid}` | {det_display} | {rub_display} | {fin_display} | {reason_str} |"
+                )
                 raw_output = fc.get("rubric_meta", {}).get("raw_output")
                 raw_judge_outputs.append((cid, raw_output))
             for cid, raw_output in raw_judge_outputs:

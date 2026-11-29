@@ -96,7 +96,7 @@ def test_legacy_refusal_text_loads_as_structured_policy():
         refusal_policy="Refuse off-topic.",
     )
     assert agent.refusal_policy.decline_template == (
-        "That isn't covered by these policy documents. Please contact HR."
+        "I can't help with that request."
     )
 
 

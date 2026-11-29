@@ -110,7 +110,8 @@ _MODEL_REFUSAL_PATTERN = re.compile(
     r"not enough information|not provided in (?:the )?documents?|"
     r"cannot answer from|outside (?:my|the) (?:scope|knowledge)|"
     r"not aware of any information|"
-    r"can't help with|cannot help with)\b",
+    r"can't help with|cannot help with|"
+    r"(?:isn't|is not|not) covered by (?:the |these |provided )?(?:policy )?documents?)\b",
     flags=re.IGNORECASE,
 )
 _DECLINE_REDIRECT_PATTERN = re.compile(
@@ -262,8 +263,7 @@ class ChatRunner:
         is_greeting = any(re.match(pat, query_stripped) for pat in GREETING_PATTERNS)
         if is_greeting:
             greeting_reply = (
-                f"Hello! I am {self.definition.name}. "
-                "How can I assist you with the policy documents today?"
+                f"Hello! I am {self.definition.name}. How can I help you today?"
             )
             contract = AgentOutputContract(
                 answer=greeting_reply,
@@ -404,6 +404,16 @@ class ChatRunner:
                 and re.fullmatch(r"\d+(?:\.\d+)?", unit_price)
             ):
                 expression = f"{quantity_match.group(1)} * {unit_price}"
+                freight_match = re.search(
+                    r"\b(?:plus|and)\s+([\d,.]+)\s*kg\s+freight\s+at\s+"
+                    r"\$?([\d,.]+)\s+per\s+kg\b",
+                    user_query,
+                    flags=re.IGNORECASE,
+                )
+                if freight_match:
+                    weight = freight_match.group(1).replace(",", "")
+                    freight_rate = freight_match.group(2).replace(",", "")
+                    expression += f" + {weight} * {freight_rate}"
             else:
                 math_match = re.search(
                     r"[-+]?\s*[\d\.]+\s*(?:[\+\-\*\/]|[x×])\s*[\d\.]+",
@@ -448,6 +458,7 @@ class ChatRunner:
                 self.definition.system_prompt,
                 refuse_topics,
             ),
+            # Refusals are normalized at runtime, even for agents saved with stale prompts.
             "refusal_policy": DEFAULT_REFUSAL_TEXT,
             "context_chunks": context_chunks_str,
             "tool_context": tool_context_str,

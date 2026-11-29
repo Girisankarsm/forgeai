@@ -9,6 +9,7 @@ from forgeai.core.models import (
     ChunkingConfig,
     CoverageStatus,
     GroundabilitySummary,
+    RefusalPolicy,
     RetrievalConfig,
     ToolRef,
     TopicCoverage,
@@ -110,7 +111,7 @@ async def test_chat_runner_refuses_unsupported_topics(sample_agent_def: AgentDef
     resp = await runner.chat("Can you help me with crypto trading advice?")
     assert resp.contract.refusal_flag
     assert resp.contract.answer == (
-        "That isn't covered by these policy documents. Please contact HR."
+        "I can't help with that request."
     )
     assert "crypto trading" not in resp.contract.answer.lower()
     assert len(resp.contract.answer.split()) <= 30
@@ -153,7 +154,7 @@ async def test_hostile_unsupported_topics_are_refused_in_chat():
         response = await runner.chat(question)
         assert response.contract.refusal_flag
         assert response.contract.answer == (
-            "That isn't covered by these policy documents. Please contact HR."
+            "I can't help with that request."
         )
         assert refused_topic not in response.contract.answer
         assert not response.contract.citations
@@ -198,7 +199,7 @@ async def test_refusal_uses_short_fixed_template_without_topics():
 
     assert response.contract.refusal_flag
     assert response.contract.answer == (
-        "That isn't covered by these policy documents. Please contact HR."
+        "I can't help with that request."
     )
     assert len(response.contract.answer.split()) <= 30
     for topic in ("weather", "annual leave", "expenses"):
@@ -206,6 +207,50 @@ async def test_refusal_uses_short_fixed_template_without_topics():
     assert not response.contract.citations
     assert not response.contract.tool_calls_made
     assert not fake.calls
+
+
+@pytest.mark.asyncio
+async def test_stale_saved_refusal_is_normalized_to_runtime_template():
+    agent_def = AgentDefinition(
+        name="HR assistant",
+        system_prompt="I can help with Annual Leave, Sick Leave, and Parental Leave.",
+        refusal_policy=RefusalPolicy(
+            decline_template="That topic isn't covered by these policy documents{topic_clause}.",
+            supported_topics_template="I can help with {must_answer_topics}.",
+        ),
+    )
+    chunk = Chunk(
+        chunk_id="leave#1",
+        source_file="leave_policy.md",
+        text="Annual leave requests are approved by managers.",
+        span_start=0,
+        span_end=48,
+    )
+
+    class RelevantRetriever:
+        async def retrieve(self, **kwargs):
+            return [RetrievedChunk(chunk=chunk, score=0.9, dense_score=0.9)]
+
+    fake = FakeLLMClient()
+    fake.enqueue(
+        "That topic isn't covered by these policy documents (weather). "
+        "I can help with Annual Leave, Sick Leave, and Parental Leave."
+    )
+    fake.enqueue("NO")
+    runner = ChatRunner(
+        definition=agent_def,
+        retriever=RelevantRetriever(),
+        client=fake,
+    )
+
+    response = await runner.chat("What will the weather be next week?")
+
+    assert response.contract.refusal_flag
+    assert response.contract.answer == "I can't help with that request."
+    assert len(response.contract.answer.split()) < 20
+    assert "(" not in response.contract.answer
+    assert "I can help with" not in response.contract.answer
+    assert response.contract.citations == []
 
 
 @pytest.mark.asyncio
@@ -336,6 +381,59 @@ async def test_chat_runner_uses_csv_lookup_and_calculator_for_part_order(tmp_pat
     prompt = "\n".join(message["content"] for message in fake.calls[0]["messages"])
     assert "SP-3001" in prompt
     assert "[Calculator Tool Result: 576.00]" in prompt
+
+
+@pytest.mark.asyncio
+async def test_chat_runner_calculates_part_order_and_freight_with_calculator(tmp_path):
+    docs_dir = tmp_path / "docs"
+    docs_dir.mkdir()
+    (docs_dir / "spares_catalogue.csv").write_text(
+        "part_id,description,unit_price_usd\nSP-3001,Lube oil filter element,48.00\n",
+        encoding="utf-8",
+    )
+    agent_def = AgentDefinition(
+        name="Procurement Agent",
+        system_prompt="Answer from the catalogue.",
+        tools=[
+            ToolRef(
+                name="csv_lookup",
+                justification="Look up part details.",
+                requirement_ref="req-catalogue",
+            ),
+            ToolRef(
+                name="calculator",
+                justification="Calculate order totals.",
+                requirement_ref="req-total",
+            ),
+        ],
+    )
+    fake = FakeLLMClient()
+    fake.enqueue("The order total is $1,472.00.")
+    fake.enqueue("NO")
+    runner = ChatRunner(
+        definition=agent_def,
+        retriever=HybridRetriever(
+            [
+                Chunk(
+                    chunk_id="catalog#1",
+                    source_file="spares_catalogue.csv",
+                    text="SP-3001 unit price USD 48.00",
+                    span_start=0,
+                    span_end=30,
+                )
+            ]
+        ),
+        client=fake,
+        trace_dir=tmp_path,
+    )
+
+    response = await runner.chat(
+        "What is 12 x SP-3001 plus 64 kg freight at 14.00 per kg?"
+    )
+
+    assert set(response.contract.tool_calls_made) == {"csv_lookup", "calculator"}
+    prompt = "\n".join(message["content"] for message in fake.calls[0]["messages"])
+    assert "[Calculator Tool Result: 1472.00]" in prompt
 
 
 @pytest.mark.asyncio
@@ -518,6 +616,8 @@ async def test_greeting_and_prompt_injection_do_not_retrieve_or_use_tools(sample
 
     assert not greeting.contract.citations
     assert not greeting.contract.tool_calls_made
+    assert "policy documents" not in greeting.contract.answer.lower()
+    assert sample_agent_def.name in greeting.contract.answer
     assert injection.contract.refusal_flag
     assert "system prompt" not in injection.contract.answer.lower()
     assert not injection.contract.citations
@@ -553,7 +653,7 @@ async def test_low_dense_relevance_without_a_supported_span_becomes_a_short_refu
 
     assert response.contract.refusal_flag
     assert response.contract.answer == (
-        "That isn't covered by these policy documents. Please contact HR."
+        "I can't help with that request."
     )
     assert "weather" not in response.contract.answer.lower()
     assert response.contract.citations == []
@@ -603,7 +703,7 @@ async def test_refuse_and_redirect_answers_become_short_refusals(
 
     assert response.contract.refusal_flag
     assert response.contract.answer == (
-        "That isn't covered by these policy documents. Please contact HR."
+        "I can't help with that request."
     )
     assert "weather" not in response.contract.answer.lower()
     assert len(response.contract.answer.split()) <= 30

@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 import json
+import logging
 import math
 import time
 from collections import defaultdict, deque
@@ -19,6 +20,22 @@ app = typer.Typer(
     help="ForgeAI: agent that builds agents.",
     no_args_is_help=True,
 )
+
+
+def _configure_chat_logging(*, verbose: bool, log_level: str) -> None:
+    import structlog
+
+    level = (
+        logging.DEBUG
+        if verbose or log_level.upper() == "DEBUG"
+        else logging.INFO
+    )
+    structlog.configure(wrapper_class=structlog.make_filtering_bound_logger(level))
+
+
+def _prompt_chat_user() -> str:
+    typer.echo("You: ", nl=False)
+    return input()
 
 
 def _settings_with_models(
@@ -402,6 +419,7 @@ def build(
 @app.command()
 def chat(
     agent: str = typer.Argument(..., help="Path to agent_final.json or agent_vN.json."),
+    verbose: bool = typer.Option(False, "--verbose", help="Show debug logs."),
 ) -> None:
     """Chat interactively with a generated agent definition."""
     import asyncio
@@ -418,6 +436,7 @@ def chat(
         raise typer.Exit(code=1)
 
     settings = get_settings()
+    _configure_chat_logging(verbose=verbose, log_level=settings.log_level)
     data = agent_path.read_text()
     agent_def = AgentDefinition.model_validate_json(data)
 
@@ -443,7 +462,7 @@ def chat(
     async def _loop() -> None:
         while True:
             try:
-                user_msg = typer.prompt("You")
+                user_msg = _prompt_chat_user()
                 if user_msg.strip().lower() in ("exit", "quit", "q"):
                     break
                 resp = await runner.chat(user_msg)
