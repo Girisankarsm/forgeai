@@ -209,6 +209,51 @@ def test_completed_run_state(client: TestClient, tmp_path: Path, monkeypatch):
     assert data["status"] == "completed"
 
 
+def test_run_state_returns_persisted_budget_and_intake_metadata(
+    client: TestClient, tmp_path: Path, monkeypatch
+):
+    from forgeai.api import main as api_main
+
+    run_id = "test_run_config_metadata"
+    run_dir = tmp_path / run_id
+    run_dir.mkdir()
+    (run_dir / "run_state.json").write_text(
+        json.dumps({"run_id": run_id, "status": "running", "stages": []}),
+        encoding="utf-8",
+    )
+    (run_dir / "run_config.json").write_text(
+        json.dumps(
+            {
+                "budget_tokens": 75000,
+                "max_rounds": 1,
+                "review_requirements": False,
+            }
+        ),
+        encoding="utf-8",
+    )
+    (run_dir / "intake_dialogue.json").write_text(
+        json.dumps(
+            {
+                "source": "auto_default",
+                "questions": [{"id": "q1"}, {"id": "q2"}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    settings = Settings(runs_dir=tmp_path)
+    monkeypatch.setattr(api_main, "get_settings", lambda: settings)
+
+    response = client.get(f"/api/runs/{run_id}")
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["budget_tokens"] == 75000
+    assert data["max_rounds"] == 1
+    assert data["review_requirements"] is False
+    assert data["intake_source"] == "auto_default"
+    assert data["intake_question_count"] == 2
+
+
 def test_scorecard_includes_eval_generation_warning(
     client: TestClient, tmp_path: Path, monkeypatch
 ):

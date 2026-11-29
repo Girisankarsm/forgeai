@@ -9,7 +9,7 @@ import type { LogLine } from "../ui/LogPane";
 
 export interface MeterState {
   tokensUsed: number;
-  tokensBudget: number;
+  tokensBudget: number | null;
   latencyMs: number;
   costUsd: number;
 }
@@ -55,7 +55,7 @@ export function useSSE(runId: string | null) {
   const [logs, setLogs] = useState<LogLine[]>([]);
   const [meter, setMeter] = useState<MeterState>({
     tokensUsed: 0,
-    tokensBudget: 200000,
+    tokensBudget: null,
     latencyMs: 0,
     costUsd: 0,
   });
@@ -70,11 +70,15 @@ export function useSSE(runId: string | null) {
   const [failedReasonCode, setFailedReasonCode] = useState<string | null>(null);
   const [failedReason, setFailedReason] = useState<string | null>(null);
   const [agentName, setAgentName] = useState<string | null>(null);
+  const [reviewRequirements, setReviewRequirements] = useState<boolean | null>(null);
+  const [intakeSource, setIntakeSource] = useState<string | null>(null);
+  const [intakeQuestionCount, setIntakeQuestionCount] = useState<number | null>(null);
   const eventSourceRef = useRef<EventSource | null>(null);
 
   useEffect(() => {
     if (!runId) return;
 
+    setMeter((previous) => ({ ...previous, tokensBudget: null }));
     const es = new EventSource(`${API_BASE}/runs/${runId}/events`);
     eventSourceRef.current = es;
 
@@ -112,6 +116,21 @@ export function useSSE(runId: string | null) {
       );
       setFailedReason(typeof payload.failed_reason === "string" ? payload.failed_reason : null);
       setAgentName(typeof payload.agent_name === "string" ? payload.agent_name : null);
+      setReviewRequirements(
+        typeof payload.review_requirements === "boolean" ? payload.review_requirements : null,
+      );
+      setIntakeSource(
+        typeof payload.intake_source === "string" ? payload.intake_source : null,
+      );
+      setIntakeQuestionCount(
+        typeof payload.intake_question_count === "number"
+          ? payload.intake_question_count
+          : null,
+      );
+      const budgetTokens = payload.budget_tokens;
+      if (typeof budgetTokens === "number" && budgetTokens > 0) {
+        setMeter((previous) => ({ ...previous, tokensBudget: budgetTokens }));
+      }
       const rawStages: unknown[] = Array.isArray(payload.stages) ? payload.stages : [];
       if (rawStages.length > 0) {
         setStages((previous) =>
@@ -150,8 +169,11 @@ export function useSSE(runId: string | null) {
       });
     };
 
-    // Stage Started event from Orchestrator
-    es.addEventListener("stage_started", refreshCanonicalState);
+    // A retry starts a new stage after replaying the old failure event.
+    es.addEventListener("stage_started", () => {
+      setAlert((previous) => (previous?.level === "error" ? null : previous));
+      refreshCanonicalState();
+    });
 
     // Stage Done event from Orchestrator
     es.addEventListener("stage_done", refreshCanonicalState);
@@ -283,5 +305,8 @@ export function useSSE(runId: string | null) {
     failedReasonCode,
     failedReason,
     agentName,
+    reviewRequirements,
+    intakeSource,
+    intakeQuestionCount,
   };
 }

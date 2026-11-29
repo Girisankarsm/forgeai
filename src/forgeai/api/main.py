@@ -101,6 +101,13 @@ def _run_path(run_id: str) -> Path:
     return get_settings().runs_dir / run_id
 
 
+def _configured_budget(config: dict[str, Any], settings: Settings) -> int:
+    budget = config.get("budget_tokens")
+    if isinstance(budget, int) and not isinstance(budget, bool) and budget >= 1000:
+        return budget
+    return settings.default_token_budget
+
+
 def _get_queue(run_id: str) -> asyncio.Queue[dict[str, Any]]:
     if run_id not in _ACTIVE_STREAMS:
         _ACTIVE_STREAMS[run_id] = asyncio.Queue()
@@ -385,8 +392,12 @@ async def start_intake_interview(
         validate_model_families(selected_builder_model, selected_judge_model)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    selected_budget = budget_tokens or base_settings.default_token_budget
-    selected_rounds = max_rounds or base_settings.max_optimizer_iterations
+    selected_budget = (
+        budget_tokens if budget_tokens is not None else base_settings.default_token_budget
+    )
+    selected_rounds = (
+        max_rounds if max_rounds is not None else base_settings.max_optimizer_iterations
+    )
     if selected_budget < 1000:
         raise HTTPException(status_code=422, detail="Token budget must be at least 1,000.")
     if not 1 <= selected_rounds <= 3:
@@ -528,6 +539,7 @@ async def submit_intake_answers(request: IntakeAnswersRequest) -> dict[str, str]
             "default_model": config.get("builder_model", settings.default_model),
             "judge_model": config.get("judge_model", settings.judge_model),
             "max_optimizer_iterations": config.get("max_rounds", settings.max_optimizer_iterations),
+            "default_token_budget": _configured_budget(config, settings),
             "llm_provider": config.get("provider", settings.llm_provider),
         }
     )
@@ -766,8 +778,22 @@ async def get_run(run_id: str) -> dict[str, Any]:
         except (json.JSONDecodeError, OSError):
             log.warning("Invalid approval record for run %s", run_id)
 
+    settings = get_settings()
     config_path = run_dir / "run_config.json"
     config = json.loads(config_path.read_text(encoding="utf-8")) if config_path.exists() else {}
+    if not isinstance(config, dict):
+        config = {}
+    dialogue: dict[str, Any] = {}
+    dialogue_path = run_dir / "intake_dialogue.json"
+    if dialogue_path.exists():
+        try:
+            dialogue_data = json.loads(dialogue_path.read_text(encoding="utf-8"))
+            if isinstance(dialogue_data, dict):
+                dialogue = dialogue_data
+        except (json.JSONDecodeError, OSError):
+            log.warning("Invalid intake dialogue for run %s", run_id)
+    questions = dialogue.get("questions")
+    intake_source = dialogue.get("source")
     return {
         "run_id": run_id,
         "state": state,
@@ -780,7 +806,15 @@ async def get_run(run_id: str) -> dict[str, Any]:
         "agent_name": agent_name,
         "hasAgent": has_agent,
         "approved": approved,
-        "budget_tokens": config.get("budget_tokens", 200000),
+        "budget_tokens": _configured_budget(config, settings),
+        "max_rounds": config.get("max_rounds", settings.max_optimizer_iterations),
+        "review_requirements": config.get("review_requirements", False) is True,
+        "intake_source": (
+            intake_source
+            if isinstance(intake_source, str) and intake_source in {"user", "auto_default"}
+            else None
+        ),
+        "intake_question_count": len(questions) if isinstance(questions, list) else 0,
     }
 
 
@@ -923,6 +957,7 @@ async def retry_run_from_stage(run_id: str, from_stage: str | None = None) -> di
             "default_model": config.get("builder_model", settings.default_model),
             "judge_model": config.get("judge_model", settings.judge_model),
             "max_optimizer_iterations": max_rounds,
+            "default_token_budget": _configured_budget(config, settings),
         }
     )
     llm = _create_llm_client(settings)
@@ -986,6 +1021,7 @@ async def resume_run(run_id: str) -> dict[str, str]:
             "default_model": config.get("builder_model", settings.default_model),
             "judge_model": config.get("judge_model", settings.judge_model),
             "max_optimizer_iterations": max_rounds,
+            "default_token_budget": _configured_budget(config, settings),
         }
     )
     llm = _create_llm_client(settings)

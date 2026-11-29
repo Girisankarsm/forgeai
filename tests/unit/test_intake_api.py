@@ -70,6 +70,10 @@ def test_intake_endpoints_and_existing_auto_start(tmp_path: Path, monkeypatch) -
             "/api/intake/questions",
             data={
                 "brief": "An assistant for staff policies.",
+                "builder_model": "llama3.2:3b",
+                "judge_model": "qwen2.5:3b",
+                "budget_tokens": "75000",
+                "max_rounds": "1",
                 "review_requirements": "true",
             },
             files=[("files", ("policy.txt", b"# Policy\nPolicy content.", "text/plain"))],
@@ -79,6 +83,13 @@ def test_intake_endpoints_and_existing_auto_start(tmp_path: Path, monkeypatch) -
         assert len(response_data["questions"]) == 5
         run_id = response_data["run_id"]
         run_dir = tmp_path / run_id
+        run_config = json.loads((run_dir / "run_config.json").read_text(encoding="utf-8"))
+        assert run_config["builder_model"] == "llama3.2:3b"
+        assert run_config["judge_model"] == "qwen2.5:3b"
+        assert run_config["chat_model"] == "llama3.2:3b"
+        assert run_config["budget_tokens"] == 75000
+        assert run_config["max_rounds"] == 1
+        assert run_config["review_requirements"] is True
         state = json.loads((run_dir / "run_state.json").read_text(encoding="utf-8"))
         assert state["current_stage"] == "intake_waiting"
         assert client.get(f"/api/runs/{run_id}/intake").status_code == 200

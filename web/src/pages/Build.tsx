@@ -129,6 +129,9 @@ export default function Build() {
     failedReasonCode,
     failedReason,
     agentName,
+    reviewRequirements,
+    intakeSource,
+    intakeQuestionCount,
   } = useSSE(runId || null);
   const cancelled = runStatus === "cancelled";
   const interrupted = runStatus === "interrupted";
@@ -200,6 +203,22 @@ export default function Build() {
     status: "pending",
   };
   const activeStageIdx = Math.max(1, safeStages.findIndex((s) => s.id === activeStage.id) + 1);
+  const intakeNote =
+    intakeSource === "auto_default"
+      ? intakeQuestionCount === 0
+        ? "Auto mode: no questions asked. Assumptions recorded below."
+        : intakeQuestionCount !== null
+          ? `Auto mode: defaults used for ${intakeQuestionCount} clarifying question${intakeQuestionCount === 1 ? "" : "s"}.`
+          : "Auto mode: defaults used. Assumptions recorded below."
+      : intakeSource === "user"
+        ? intakeQuestionCount === 0
+          ? "Interactive intake: no clarifying questions were needed."
+          : intakeQuestionCount !== null
+            ? `Interactive intake: ${intakeQuestionCount} clarifying question${intakeQuestionCount === 1 ? "" : "s"} answered by the user.`
+            : "Interactive intake completed."
+        : intakeCompleted
+          ? "Intake mode details are unavailable."
+          : "Intake mode details will appear after intake completes.";
 
   useEffect(() => {
     if (!runId || !intakeCompleted) return;
@@ -476,12 +495,16 @@ export default function Build() {
               Resource Meters
             </span>
 
-            <Meter
-              label="Token Usage"
-              value={traceTotals ? traceTotals.tokensUsed : meter.tokensUsed}
-              max={meter.tokensBudget || 200000}
-              warnThreshold={(meter.tokensBudget || 200000) * 0.85}
-            />
+            {meter.tokensBudget === null ? (
+              <span className="font-mono text-11 text-ink-soft">Loading run token budget…</span>
+            ) : (
+              <Meter
+                label="Token Usage"
+                value={traceTotals ? traceTotals.tokensUsed : meter.tokensUsed}
+                max={meter.tokensBudget}
+                warnThreshold={meter.tokensBudget * 0.85}
+              />
+            )}
 
             <div className="flex justify-between font-mono text-11 uppercase tracking-widest border-t border-ink pt-3 mt-1">
               <span className="text-ink-soft">MODEL TIME (SUM OF CALLS)</span>
@@ -534,7 +557,7 @@ export default function Build() {
             </div>
             <div className="border border-ink p-3 bg-paper font-mono text-11 flex flex-col gap-2">
               <span role="status" className="text-ink-soft">
-                Auto mode: no questions asked. Assumptions recorded below.
+                {intakeNote}
               </span>
               {requirementsError ? (
                 <span role="alert" className="text-ember-text">
@@ -566,7 +589,11 @@ export default function Build() {
                 ? "✓ Requirements approved by human reviewer."
                 : (checkpoint?.paused || showCheckpoint)
                 ? "⏸ Paused at checkpoint. Review synthesized requirements and approve to continue."
-                : "Human review enabled. Review synthesized topics before agent generation."}
+                : reviewRequirements === true
+                  ? "Human review enabled. Review synthesized topics before agent generation."
+                  : reviewRequirements === false
+                    ? "Checkpoint skipped. Human review is disabled for this run."
+                    : "Loading checkpoint settings..."}
             </p>
 
             {/* Checkpoint Requirements Details Drawer */}
