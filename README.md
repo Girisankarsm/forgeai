@@ -114,8 +114,7 @@ Architecture:
   answer.
 - Intake demos used `--auto`, so they record assumptions rather than a full
   interactive transcript.
-- The README no longer claims answer-position swapping or hosting as completed
-  features.
+
 
 ## Repository Layout
 
