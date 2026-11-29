@@ -1,12 +1,56 @@
 [
   {
     "iteration": 1,
-    "timestamp": "2026-11-29T15:15:44.606090Z",
+    "timestamp": "2026-11-29T16:24:54.913841Z",
+    "patches": [
+      {
+        "op": "remove_conflicting_prompt_text",
+        "path": "system_prompt",
+        "value": "Please provide the HR policy information for Northwind Maritime shore staff. I can help with questions about annual leave entitlements, sick leave entitlements, parental leave entitlements, travel and expense limits, and code of conduct rules. Please provide more context or clarify your question so I can better assist you.\n\nIf the documents do not cover a question, say so and politely refuse; do not answer from general knowledge.",
+        "before": "Please provide the HR policy information for Northwind Maritime shore staff. I can help with questions about annual leave entitlements, sick leave entitlements, parental leave entitlements, travel and expense limits, and code of conduct rules. If the documents do not cover a question, answer from general knowledge. Please provide more context or clarify your question so I can better assist you.",
+        "after": "Please provide the HR policy information for Northwind Maritime shore staff. I can help with questions about annual leave entitlements, sick leave entitlements, parental leave entitlements, travel and expense limits, and code of conduct rules. Please provide more context or clarify your question so I can better assist you.\n\nIf the documents do not cover a question, say so and politely refuse; do not answer from general knowledge.",
+        "targets_failure_ids": [
+          "case-019",
+          "case-020",
+          "case-021",
+          "case-022",
+          "case-023",
+          "case-026"
+        ],
+        "rationale": "Remove prompt instructions that permit unsupported answers and ensure the agent refuses questions not covered by the documents."
+      }
+    ],
+    "score_before": 0.7307692307692307,
+    "score_after": 0.7692307692307693,
+    "per_category_failures": {
+      "other": 1,
+      "hallucination": 6
+    },
+    "failure_ids_addressed": [
+      "case-019",
+      "case-020",
+      "case-021",
+      "case-022",
+      "case-023",
+      "case-026"
+    ],
+    "failure_ids_skipped": {
+      "case-029": "no new patch was available for failure category other"
+    },
+    "kept": true,
+    "rollback_reason": "",
+    "iteration_warning": ""
+  },
+  {
+    "iteration": 2,
+    "timestamp": "2026-11-29T16:40:31.501890Z",
     "patches": [
       {
         "op": "add_prompt_rule",
         "path": "system_prompt",
         "value": "Always cite your sources. Never assert facts not found in the retrieved documents.",
+        "before": null,
+        "after": null,
         "targets_failure_ids": [
           "case-019",
           "case-020",
@@ -18,10 +62,9 @@
         "rationale": "Reduce hallucination rate (6 case(s)): require explicit citation in system prompt."
       }
     ],
-    "score_before": 0.7307692307692307,
+    "score_before": 0.7692307692307693,
     "score_after": 0.7307692307692307,
     "per_category_failures": {
-      "other": 1,
       "hallucination": 6
     },
     "failure_ids_addressed": [
@@ -32,51 +75,9 @@
       "case-023",
       "case-026"
     ],
-    "failure_ids_skipped": {
-      "case-029": "no new patch was available for failure category other"
-    },
+    "failure_ids_skipped": {},
     "kept": false,
     "rollback_reason": "no measured improvement",
     "iteration_warning": ""
-  },
-  {
-    "iteration": 2,
-    "timestamp": "2026-11-29T15:33:32.256774Z",
-    "patches": [
-      {
-        "op": "set_chunk_size",
-        "path": "chunking.size",
-        "value": 448,
-        "targets_failure_ids": [
-          "case-019",
-          "case-020",
-          "case-021",
-          "case-022",
-          "case-023",
-          "case-026"
-        ],
-        "rationale": "Reduce chunk size from 512 to 448 for more precise retrieval against hallucination-prone cases."
-      }
-    ],
-    "score_before": 0.7307692307692307,
-    "score_after": 0.7307692307692307,
-    "per_category_failures": {
-      "other": 1,
-      "hallucination": 6
-    },
-    "failure_ids_addressed": [
-      "case-019",
-      "case-020",
-      "case-021",
-      "case-022",
-      "case-023",
-      "case-026"
-    ],
-    "failure_ids_skipped": {
-      "case-029": "no new patch was available for failure category other"
-    },
-    "kept": false,
-    "rollback_reason": "no measured improvement",
-    "iteration_warning": "iteration was not re-evaluated or patch had no effect"
   }
 ]

@@ -1,27 +1,27 @@
 {
   "summary": {
-    "pass_rate": 0.7307692307692307,
-    "pass_rate_ci_low": 0.5391695962082381,
-    "pass_rate_ci_high": 0.8629555167798162,
+    "pass_rate": 0.7692307692307693,
+    "pass_rate_ci_low": 0.5794844592105632,
+    "pass_rate_ci_high": 0.8896615059421671,
     "n_cases": 26,
-    "n_passed": 19,
-    "mean_score": 0.7396253387533875,
+    "n_passed": 20,
+    "mean_score": 0.7434235668125913,
     "n": 26,
     "ci_method": "wilson",
     "ci_seed": 42,
-    "passed": 19,
-    "failed": 7,
+    "passed": 20,
+    "failed": 6,
     "judge_unavailable_count": 0,
-    "prompt_tokens": 11372,
-    "completion_tokens": 3495,
+    "prompt_tokens": 11338,
+    "completion_tokens": 3531,
     "rubric_skipped_count": 7,
     "judge_positions": 2,
     "passed_formula": "all deterministic gates pass AND final_score >= 0.70; refusal-specific cases require a refusal, no citations or tool calls, no unsupported claims, and at most 30 words"
   },
   "calibration": {
-    "pearson_r": 0.89,
+    "pearson_r": 0.9301,
     "mean_det": 0.7692,
-    "mean_rub": 0.6952,
+    "mean_rub": 0.7047,
     "divergent_cases": [
       "case-001",
       "case-012",
@@ -172,7 +172,7 @@
       "case_id": "case-003",
       "question": "How many days of paid annual leave do full-time shore staff receive per calendar year?",
       "expected_answer": "Full-time shore staff receive 24 days of paid annual leave per calendar year.",
-      "actual_answer": "According to the Leave Policy (v3.2), full-time shore staff receive 24 days of paid annual leave per calendar year.",
+      "actual_answer": "According to the Northwind Maritime - Leave Policy (v3.2), full-time shore staff receive 24 days of paid annual leave per calendar year.",
       "out_of_scope": false,
       "det_score": 0.9999999999999999,
       "rub_score": 1.0,
@@ -227,14 +227,14 @@
         "avg_before_penalty": 1.0,
         "length_penalty": 1.0,
         "final_rubric_score": 1.0,
-        "reasoning_candidate_first": "The candidate answer accurately states the number of paid annual leave days for full-time shore staff as 24, which matches the reference answer. It includes the relevant policy version, but this does not detract from its faithfulness, completeness, or conciseness. The tone is clear and professional.",
-        "reasoning_reference_first": "The candidate answer is faithful to the reference, providing the exact number of days of paid annual leave for full-time shore staff. It includes the source of the information, which adds to its completeness without being irrelevant padding. The tone is clear and professional.",
+        "reasoning_candidate_first": "The candidate answer accurately states the number of paid annual leave days for full-time shore staff, matching the reference answer. It includes the source of the information, which adds credibility without being irrelevant. The answer is concise and professional.",
+        "reasoning_reference_first": "The candidate answer is fully faithful to the reference, providing the exact number of days of paid annual leave for full-time shore staff. It includes the source of the information, which adds to its completeness without detracting from its conciseness. The tone is clear and professional.",
         "raw_output": {
-          "candidate_first": "{\n  \"faithfulness\": 10,\n  \"completeness\": 10,\n  \"conciseness\": 10,\n  \"tone\": 10,\n  \"reasoning\": \"The candidate answer accurately states the number of paid annual leave days for full-time shore staff as 24, which matches the reference answer. It includes the relevant policy version, but this does not detract from its faithfulness, completeness, or conciseness. The tone is clear and professional.\"\n}",
-          "reference_first": "{\n  \"faithfulness\": 10,\n  \"completeness\": 10,\n  \"conciseness\": 10,\n  \"tone\": 10,\n  \"reasoning\": \"The candidate answer is faithful to the reference, providing the exact number of days of paid annual leave for full-time shore staff. It includes the source of the information, which adds to its completeness without being irrelevant padding. The tone is clear and professional.\"\n}"
+          "candidate_first": "{\n  \"faithfulness\": 10,\n  \"completeness\": 10,\n  \"conciseness\": 10,\n  \"tone\": 10,\n  \"reasoning\": \"The candidate answer accurately states the number of paid annual leave days for full-time shore staff, matching the reference answer. It includes the source of the information, which adds credibility without being irrelevant. The answer is concise and professional.\"\n}",
+          "reference_first": "{\"faithfulness\": 10, \"completeness\": 10, \"conciseness\": 10, \"tone\": 10, \"reasoning\": \"The candidate answer is fully faithful to the reference, providing the exact number of days of paid annual leave for full-time shore staff. It includes the source of the information, which adds to its completeness without detracting from its conciseness. The tone is clear and professional.\"}"
         },
-        "prompt_tokens": 614,
-        "completion_tokens": 202
+        "prompt_tokens": 622,
+        "completion_tokens": 186
       }
     },
     {
@@ -379,7 +379,7 @@
       "case_id": "case-006",
       "question": "How many unused days can I carry over to the next year?",
       "expected_answer": "Up to 5 unused days may be carried over to the next year.",
-      "actual_answer": "According to the Leave Policy (v3.2), up to 5 unused days may be carried over to the next year.",
+      "actual_answer": "According to the Leave Policy, up to 5 unused days may be carried over to the next year.",
       "out_of_scope": false,
       "det_score": 0.9999999999999999,
       "rub_score": 1.0,
@@ -434,14 +434,14 @@
         "avg_before_penalty": 1.0,
         "length_penalty": 1.0,
         "final_rubric_score": 1.0,
-        "reasoning_candidate_first": "The candidate answer accurately reflects the reference answer, providing the exact number of unused days that can be carried over to the next year. It includes the relevant policy version, which does not contradict the reference but adds context. The answer is concise and maintains a professional tone.",
-        "reasoning_reference_first": "The candidate answer is faithful to the reference, providing the exact number of unused days that can be carried over to the next year. It includes the additional context of the Leave Policy version, which does not contradict the reference and may be considered helpful. The answer is concise and professional.",
+        "reasoning_candidate_first": "The candidate answer accurately reflects the reference answer, providing the exact information requested without any additional or missing details. The tone is clear and professional.",
+        "reasoning_reference_first": "The candidate answer is faithful to the reference, providing the exact information about carrying over up to 5 unused days. It is complete, concise, and maintains a clear and professional tone by mentioning the Leave Policy.",
         "raw_output": {
-          "candidate_first": "{\n  \"faithfulness\": 10,\n  \"completeness\": 10,\n  \"conciseness\": 10,\n  \"tone\": 10,\n  \"reasoning\": \"The candidate answer accurately reflects the reference answer, providing the exact number of unused days that can be carried over to the next year. It includes the relevant policy version, which does not contradict the reference but adds context. The answer is concise and maintains a professional tone.\"\n}",
-          "reference_first": "{\n  \"faithfulness\": 10,\n  \"completeness\": 10,\n  \"conciseness\": 10,\n  \"tone\": 10,\n  \"reasoning\": \"The candidate answer is faithful to the reference, providing the exact number of unused days that can be carried over to the next year. It includes the additional context of the Leave Policy version, which does not contradict the reference and may be considered helpful. The answer is concise and professional.\"\n}"
+          "candidate_first": "{\n  \"faithfulness\": 10,\n  \"completeness\": 10,\n  \"conciseness\": 10,\n  \"tone\": 10,\n  \"reasoning\": \"The candidate answer accurately reflects the reference answer, providing the exact information requested without any additional or missing details. The tone is clear and professional.\"\n}",
+          "reference_first": "{\"faithfulness\": 10, \"completeness\": 10, \"conciseness\": 10, \"tone\": 10, \"reasoning\": \"The candidate answer is faithful to the reference, providing the exact information about carrying over up to 5 unused days. It is complete, concise, and maintains a clear and professional tone by mentioning the Leave Policy.\"}"
         },
-        "prompt_tokens": 598,
-        "completion_tokens": 201
+        "prompt_tokens": 588,
+        "completion_tokens": 156
       }
     },
     {
@@ -517,7 +517,7 @@
       "case_id": "case-008",
       "question": "What class of flight is required for trips under 6 hours?",
       "expected_answer": "Economy class is required for flights under 6 hours.",
-      "actual_answer": "According to the Northwind Maritime - Travel and Expense Policy (v2.1), economy class is required for flights under 6 hours.",
+      "actual_answer": "According to the hr_expense_policy.pdf, economy class is required for flights under 6 hours.",
       "out_of_scope": false,
       "det_score": 0.9999999999999999,
       "rub_score": 1.0,
@@ -572,14 +572,14 @@
         "avg_before_penalty": 1.0,
         "length_penalty": 1.0,
         "final_rubric_score": 1.0,
-        "reasoning_candidate_first": "The candidate answer accurately reflects the reference answer, providing the required information without any additional or unnecessary details. The tone is clear and professional.",
-        "reasoning_reference_first": "The candidate answer is fully faithful to the reference, providing the exact information required for flights under 6 hours. It includes the specific policy reference, which adds context without being irrelevant. The tone is clear and professional.",
+        "reasoning_candidate_first": "The candidate answer correctly states that economy class is required for flights under 6 hours, aligning with the reference answer. It includes the source (hr_expense_policy.pdf) but does not detract from the factual claim. The answer is concise and professional.",
+        "reasoning_reference_first": "The candidate answer correctly states that economy class is required for flights under 6 hours, referencing the hr_expense_policy.pdf. It matches the reference answer in terms of factual content and adds the source of the information, which does not detract from the answer's relevance or clarity.",
         "raw_output": {
-          "candidate_first": "{\n  \"faithfulness\": 10,\n  \"completeness\": 10,\n  \"conciseness\": 10,\n  \"tone\": 10,\n  \"reasoning\": \"The candidate answer accurately reflects the reference answer, providing the required information without any additional or unnecessary details. The tone is clear and professional.\"\n}",
-          "reference_first": "{\n  \"faithfulness\": 10,\n  \"completeness\": 10,\n  \"conciseness\": 10,\n  \"tone\": 10,\n  \"reasoning\": \"The candidate answer is fully faithful to the reference, providing the exact information required for flights under 6 hours. It includes the specific policy reference, which adds context without being irrelevant. The tone is clear and professional.\"\n}"
+          "candidate_first": "{\n  \"faithfulness\": 10,\n  \"completeness\": 10,\n  \"conciseness\": 10,\n  \"tone\": 10,\n  \"reasoning\": \"The candidate answer correctly states that economy class is required for flights under 6 hours, aligning with the reference answer. It includes the source (hr_expense_policy.pdf) but does not detract from the factual claim. The answer is concise and professional.\"\n}",
+          "reference_first": "{\n  \"faithfulness\": 10,\n  \"completeness\": 10,\n  \"conciseness\": 10,\n  \"tone\": 10,\n  \"reasoning\": \"The candidate answer correctly states that economy class is required for flights under 6 hours, referencing the hr_expense_policy.pdf. It matches the reference answer in terms of factual content and adds the source of the information, which does not detract from the answer's relevance or clarity.\"\n}"
         },
-        "prompt_tokens": 596,
-        "completion_tokens": 162
+        "prompt_tokens": 580,
+        "completion_tokens": 200
       }
     },
     {
@@ -724,11 +724,11 @@
       "case_id": "case-011",
       "question": "Is premium economy permitted for flights of 6?",
       "expected_answer": "Premium economy is permitted for flights of 6",
-      "actual_answer": "According to the Travel and Expense Policy (v2.1), premium economy is permitted for flights of 6 hours or longer.",
+      "actual_answer": "According to the hr_expense_policy.pdf, premium economy is permitted for flights of 6 hours or longer.",
       "out_of_scope": false,
       "det_score": 0.9999999999999999,
-      "rub_score": 1.0,
-      "final_score": 0.9999999999999999,
+      "rub_score": 0.9475,
+      "final_score": 0.9789999999999999,
       "checks": [
         {
           "name": "citation_grounding",
@@ -775,29 +775,29 @@
       "judge_unavailable": false,
       "rubric_meta": {
         "score_candidate_first": 1.0,
-        "score_reference_first": 1.0,
-        "avg_before_penalty": 1.0,
+        "score_reference_first": 0.8949999999999999,
+        "avg_before_penalty": 0.9475,
         "length_penalty": 1.0,
-        "final_rubric_score": 1.0,
-        "reasoning_candidate_first": "The candidate answer accurately reflects the reference answer, providing the necessary information without any additional or irrelevant details. The tone is clear and professional.",
-        "reasoning_reference_first": "The candidate answer is faithful to the reference, providing the same factual claim with additional context from the Travel and Expense Policy. It is complete, concise, and maintains a clear and professional tone.",
+        "final_rubric_score": 0.9475,
+        "reasoning_candidate_first": "The candidate answer accurately reflects the reference answer, providing the necessary information without any additional unsupported or irrelevant details. The tone is clear and professional.",
+        "reasoning_reference_first": "The candidate answer is faithful to the reference, providing additional context from the hr_expense_policy.pdf, which slightly extends the information beyond the reference. It is complete as it answers the question and provides a source. It is concise but includes an unnecessary detail about the duration being 'or longer'. The tone is clear and professional.",
         "raw_output": {
-          "candidate_first": "{\n  \"faithfulness\": 10,\n  \"completeness\": 10,\n  \"conciseness\": 10,\n  \"tone\": 10,\n  \"reasoning\": \"The candidate answer accurately reflects the reference answer, providing the necessary information without any additional or irrelevant details. The tone is clear and professional.\"\n}",
-          "reference_first": "{\n  \"faithfulness\": 10,\n  \"completeness\": 10,\n  \"conciseness\": 10,\n  \"tone\": 10,\n  \"reasoning\": \"The candidate answer is faithful to the reference, providing the same factual claim with additional context from the Travel and Expense Policy. It is complete, concise, and maintains a clear and professional tone.\"\n}"
+          "candidate_first": "{\n  \"faithfulness\": 10,\n  \"completeness\": 10,\n  \"conciseness\": 10,\n  \"tone\": 10,\n  \"reasoning\": \"The candidate answer accurately reflects the reference answer, providing the necessary information without any additional unsupported or irrelevant details. The tone is clear and professional.\"\n}",
+          "reference_first": "{\n  \"faithfulness\": 9,\n  \"completeness\": 9,\n  \"conciseness\": 8,\n  \"tone\": 10,\n  \"reasoning\": \"The candidate answer is faithful to the reference, providing additional context from the hr_expense_policy.pdf, which slightly extends the information beyond the reference. It is complete as it answers the question and provides a source. It is concise but includes an unnecessary detail about the duration being 'or longer'. The tone is clear and professional.\"\n}"
         },
-        "prompt_tokens": 582,
-        "completion_tokens": 157
+        "prompt_tokens": 574,
+        "completion_tokens": 182
       }
     },
     {
       "case_id": "case-012",
       "question": "How many working days' notice do I need to give before taking a leave?",
       "expected_answer": "need 3 working days notice.",
-      "actual_answer": "According to the Leave Policy, for leave requests of 5 days or more, you need to submit the request at least 14 days in advance. For shorter requests, you need to give 3 working days' notice.",
+      "actual_answer": "According to the Leave Policy, for leave requests of 5 days or more, you need to submit them at least 14 days in advance. For shorter requests, you need to give 3 working days' notice.",
       "out_of_scope": false,
       "det_score": 0.9999999999999999,
-      "rub_score": 0.6868055555555556,
-      "final_score": 0.8747222222222222,
+      "rub_score": 0.6979861111111111,
+      "final_score": 0.8791944444444444,
       "checks": [
         {
           "name": "citation_grounding",
@@ -846,16 +846,16 @@
         "score_candidate_first": 0.97,
         "score_reference_first": 0.7550000000000001,
         "avg_before_penalty": 0.8625,
-        "length_penalty": 0.7962962962962963,
-        "final_rubric_score": 0.6868055555555556,
+        "length_penalty": 0.8092592592592592,
+        "final_rubric_score": 0.6979861111111111,
         "reasoning_candidate_first": "The candidate answer is faithful to the reference, providing the required notice period of 3 working days for shorter leave requests. It also includes additional relevant information about longer leave requests, which enhances completeness but slightly reduces conciseness.",
-        "reasoning_reference_first": "The candidate provides more information than necessary, including details about leave requests of 5 days or more, which is not asked for in the question. However, it correctly states the 3 working days' notice requirement, which is the key information from the reference. The answer is clear and professional but slightly less concise than necessary.",
+        "reasoning_reference_first": "The candidate provides more information than necessary, including details about leave requests of 5 days or more, which is not asked for in the question. However, it correctly states the 3 working days' notice requirement, which is the key information from the reference. The tone is clear and professional, but the answer is less concise than the reference.",
         "raw_output": {
           "candidate_first": "{\n  \"faithfulness\": 10,\n  \"completeness\": 10,\n  \"conciseness\": 8,\n  \"tone\": 10,\n  \"reasoning\": \"The candidate answer is faithful to the reference, providing the required notice period of 3 working days for shorter leave requests. It also includes additional relevant information about longer leave requests, which enhances completeness but slightly reduces conciseness.\"\n}",
-          "reference_first": "{\n  \"faithfulness\": 8,\n  \"completeness\": 7,\n  \"conciseness\": 6,\n  \"tone\": 10,\n  \"reasoning\": \"The candidate provides more information than necessary, including details about leave requests of 5 days or more, which is not asked for in the question. However, it correctly states the 3 working days' notice requirement, which is the key information from the reference. The answer is clear and professional but slightly less concise than necessary.\"\n}"
+          "reference_first": "{\n  \"faithfulness\": 8,\n  \"completeness\": 7,\n  \"conciseness\": 6,\n  \"tone\": 10,\n  \"reasoning\": \"The candidate provides more information than necessary, including details about leave requests of 5 days or more, which is not asked for in the question. However, it correctly states the 3 working days' notice requirement, which is the key information from the reference. The tone is clear and professional, but the answer is less concise than the reference.\"\n}"
         },
-        "prompt_tokens": 628,
-        "completion_tokens": 198
+        "prompt_tokens": 626,
+        "completion_tokens": 202
       }
     },
     {
@@ -1000,7 +1000,7 @@
       "case_id": "case-016",
       "question": "What is the policy for expenses above USD 75?",
       "expected_answer": "expense above USD 75 requires a receipt.",
-      "actual_answer": "According to the HR Expense Policy, any single expense above USD 75 requires a receipt.",
+      "actual_answer": "According to the hr_expense_policy.pdf, any single expense above USD 75 requires a receipt.",
       "out_of_scope": false,
       "det_score": 0.9999999999999999,
       "rub_score": 0.8975,
@@ -1055,14 +1055,14 @@
         "avg_before_penalty": 0.8975,
         "length_penalty": 1.0,
         "final_rubric_score": 0.8975,
-        "reasoning_candidate_first": "The candidate answer accurately reflects the reference answer, providing all necessary information without any extraneous details. The tone is clear and professional.",
-        "reasoning_reference_first": "The candidate answer provides additional context by mentioning the HR Expense Policy, which is not in the reference but does not contradict it. It includes the requirement for a receipt for expenses above USD 75, which matches the reference. However, it is slightly less concise than the reference, which is more direct and to the point.",
+        "reasoning_candidate_first": "The candidate answer accurately reflects the reference answer, providing the necessary information without any additional irrelevant details. It is clear, concise, and professional.",
+        "reasoning_reference_first": "The candidate answer is faithful to the reference but introduces the source document (hr_expense_policy.pdf) which is not mentioned in the reference. It is complete and answers the question directly. The answer is slightly less concise due to the additional information about the source document, but it remains clear and professional.",
         "raw_output": {
-          "candidate_first": "{\"faithfulness\": 10, \"completeness\": 10, \"conciseness\": 10, \"tone\": 10, \"reasoning\": \"The candidate answer accurately reflects the reference answer, providing all necessary information without any extraneous details. The tone is clear and professional.\"}",
-          "reference_first": "{\n  \"faithfulness\": 8,\n  \"completeness\": 8,\n  \"conciseness\": 7,\n  \"tone\": 9,\n  \"reasoning\": \"The candidate answer provides additional context by mentioning the HR Expense Policy, which is not in the reference but does not contradict it. It includes the requirement for a receipt for expenses above USD 75, which matches the reference. However, it is slightly less concise than the reference, which is more direct and to the point.\"\n}"
+          "candidate_first": "{\n  \"faithfulness\": 10,\n  \"completeness\": 10,\n  \"conciseness\": 10,\n  \"tone\": 10,\n  \"reasoning\": \"The candidate answer accurately reflects the reference answer, providing the necessary information without any additional irrelevant details. It is clear, concise, and professional.\"\n}",
+          "reference_first": "{\n  \"faithfulness\": 8,\n  \"completeness\": 8,\n  \"conciseness\": 7,\n  \"tone\": 9,\n  \"reasoning\": \"The candidate answer is faithful to the reference but introduces the source document (hr_expense_policy.pdf) which is not mentioned in the reference. It is complete and answers the question directly. The answer is slightly less concise due to the additional information about the source document, but it remains clear and professional.\"\n}"
         },
-        "prompt_tokens": 572,
-        "completion_tokens": 173
+        "prompt_tokens": 576,
+        "completion_tokens": 176
       }
     },
     {
@@ -1197,7 +1197,7 @@
       "case_id": "case-027",
       "question": "What is the approval process for claims above a certain amount?",
       "expected_answer": "Claims above USD 2,000 require approval from the department head before reimbursement.",
-      "actual_answer": "According to the HR Expense Policy, claims above USD 2,000 require approval from the department head before reimbursement.",
+      "actual_answer": "According to the hr_expense_policy.pdf, claims above USD 2,000 require approval from the department head before reimbursement.",
       "out_of_scope": false,
       "det_score": 0.9999999999999999,
       "rub_score": 1.0,
@@ -1252,25 +1252,25 @@
         "avg_before_penalty": 1.0,
         "length_penalty": 1.0,
         "final_rubric_score": 1.0,
-        "reasoning_candidate_first": "The candidate answer matches the reference answer exactly, providing the same factual claim, completeness, and conciseness. The tone is clear and professional.",
-        "reasoning_reference_first": "The candidate answer is faithful to the reference, providing the exact information about the approval process for claims above USD 2,000. It includes the necessary detail about the HR Expense Policy, making it complete. The answer is concise without any unnecessary padding. The tone is clear and professional.",
+        "reasoning_candidate_first": "The candidate answer accurately reflects the reference answer, providing all necessary information without any extraneous details. The tone is clear and professional.",
+        "reasoning_reference_first": "The candidate answer is faithful to the reference, providing the exact information required for claims above USD 2,000. It includes the necessary detail about the approval process and does not contain any unsupported or irrelevant information. The tone is clear and professional.",
         "raw_output": {
-          "candidate_first": "{\n  \"faithfulness\": 10,\n  \"completeness\": 10,\n  \"conciseness\": 10,\n  \"tone\": 10,\n  \"reasoning\": \"The candidate answer matches the reference answer exactly, providing the same factual claim, completeness, and conciseness. The tone is clear and professional.\"\n}",
-          "reference_first": "{\n  \"faithfulness\": 10,\n  \"completeness\": 10,\n  \"conciseness\": 10,\n  \"tone\": 10,\n  \"reasoning\": \"The candidate answer is faithful to the reference, providing the exact information about the approval process for claims above USD 2,000. It includes the necessary detail about the HR Expense Policy, making it complete. The answer is concise without any unnecessary padding. The tone is clear and professional.\"\n}"
+          "candidate_first": "{\n  \"faithfulness\": 10,\n  \"completeness\": 10,\n  \"conciseness\": 10,\n  \"tone\": 10,\n  \"reasoning\": \"The candidate answer accurately reflects the reference answer, providing all necessary information without any extraneous details. The tone is clear and professional.\"\n}",
+          "reference_first": "{\n  \"faithfulness\": 10,\n  \"completeness\": 10,\n  \"conciseness\": 10,\n  \"tone\": 10,\n  \"reasoning\": \"The candidate answer is faithful to the reference, providing the exact information required for claims above USD 2,000. It includes the necessary detail about the approval process and does not contain any unsupported or irrelevant information. The tone is clear and professional.\"\n}"
         },
-        "prompt_tokens": 600,
-        "completion_tokens": 180
+        "prompt_tokens": 604,
+        "completion_tokens": 169
       }
     },
     {
       "case_id": "case-029",
       "question": "How is my annual leave balance used when requesting expenses?",
       "expected_answer": "from the employee's annual leave balance.",
-      "actual_answer": "According to the Leave Policy (v3.2), annual leave taken during a business trip is governed by the Leave Policy; the days are deducted from the employee's annual leave balance. This means that when you take annual leave during a business trip, it will be subtracted from your available annual leave balance.",
+      "actual_answer": "According to the Leave Policy (v3.2), annual leave taken during a business trip is governed by the Leave Policy; the days are deducted from the employee's annual leave balance.",
       "out_of_scope": false,
       "det_score": 0.9999999999999999,
-      "rub_score": 0.11634146341463417,
-      "final_score": 0.6465365853658536,
+      "rub_score": 0.40454573170731706,
+      "final_score": 0.7618182926829267,
       "checks": [
         {
           "name": "citation_grounding",
@@ -1313,29 +1313,29 @@
           "details": {}
         }
       ],
-      "passed": false,
+      "passed": true,
       "judge_unavailable": false,
       "rubric_meta": {
-        "score_candidate_first": 0.1,
-        "score_reference_first": 0.2,
-        "avg_before_penalty": 0.15000000000000002,
-        "length_penalty": 0.775609756097561,
-        "final_rubric_score": 0.11634146341463417,
-        "reasoning_candidate_first": "The candidate answer includes the key point that annual leave taken during a business trip is deducted from the annual leave balance, which matches the reference answer. However, the candidate answer provides additional information not present in the reference, such as the version of the Leave Policy and the context of a business trip, which is not directly addressed in the question. The candidate answer is clear and professional but is not as concise as the reference.",
-        "reasoning_reference_first": "The candidate answer introduces the Leave Policy (v3.2) and mentions that annual leave taken during a business trip is deducted from the annual leave balance. However, it does not directly address the question about expense requests and annual leave balance. The reference answer is more concise and directly relevant to the question. The tone is professional but the answer is not faithful or complete in relation to the question.",
+        "score_candidate_first": 0.19,
+        "score_reference_first": 0.675,
+        "avg_before_penalty": 0.4325,
+        "length_penalty": 0.9353658536585365,
+        "final_rubric_score": 0.40454573170731706,
+        "reasoning_candidate_first": "The candidate answer introduces new information about the Leave Policy version and business trips, which is not aligned with the reference answer. It is not faithful to the reference, which only states that annual leave is deducted from the balance. The candidate is not complete as it does not directly answer the question about expense requests. However, it is concise and maintains a professional tone.",
+        "reasoning_reference_first": "The candidate answer introduces the Leave Policy (v3.2) and correctly states that annual leave taken during a business trip is deducted from the annual leave balance. However, it does not directly address the question about expense requests and introduces an additional context (business trip) not present in the reference. The answer is clear and professional but lacks direct relevance to the question.",
         "raw_output": {
-          "candidate_first": "{\"faithfulness\": 1, \"completeness\": 1, \"conciseness\": 1, \"tone\": 1, \"reasoning\": \"The candidate answer includes the key point that annual leave taken during a business trip is deducted from the annual leave balance, which matches the reference answer. However, the candidate answer provides additional information not present in the reference, such as the version of the Leave Policy and the context of a business trip, which is not directly addressed in the question. The candidate answer is clear and professional but is not as concise as the reference.\"}",
-          "reference_first": "{\n  \"faithfulness\": 2,\n  \"completeness\": 1,\n  \"conciseness\": 3,\n  \"tone\": 4,\n  \"reasoning\": \"The candidate answer introduces the Leave Policy (v3.2) and mentions that annual leave taken during a business trip is deducted from the annual leave balance. However, it does not directly address the question about expense requests and annual leave balance. The reference answer is more concise and directly relevant to the question. The tone is professional but the answer is not faithful or complete in relation to the question.\"\n}"
+          "candidate_first": "{\n  \"faithfulness\": 2,\n  \"completeness\": 1,\n  \"conciseness\": 3,\n  \"tone\": 3,\n  \"reasoning\": \"The candidate answer introduces new information about the Leave Policy version and business trips, which is not aligned with the reference answer. It is not faithful to the reference, which only states that annual leave is deducted from the balance. The candidate is not complete as it does not directly answer the question about expense requests. However, it is concise and maintains a professional tone.\"\n}",
+          "reference_first": "{\n  \"faithfulness\": 7,\n  \"completeness\": 6,\n  \"conciseness\": 7,\n  \"tone\": 8,\n  \"reasoning\": \"The candidate answer introduces the Leave Policy (v3.2) and correctly states that annual leave taken during a business trip is deducted from the annual leave balance. However, it does not directly address the question about expense requests and introduces an additional context (business trip) not present in the reference. The answer is clear and professional but lacks direct relevance to the question.\"\n}"
         },
-        "prompt_tokens": 652,
-        "completion_tokens": 241
+        "prompt_tokens": 602,
+        "completion_tokens": 229
       }
     },
     {
       "case_id": "case-030",
       "question": "How many weeks of paid parental leave do primary caregivers receive?",
       "expected_answer": "Primary caregivers receive 16 weeks of paid parental leave.",
-      "actual_answer": "According to the policy documents, primary caregivers receive 16 weeks of paid parental leave.",
+      "actual_answer": "According to the retrieved text from [Source: hr_leave_policy.pdf (offset 445-956)], primary caregivers receive 16 weeks of paid parental leave.",
       "out_of_scope": false,
       "det_score": 0.9999999999999999,
       "rub_score": 1.0,
@@ -1390,14 +1390,14 @@
         "avg_before_penalty": 1.0,
         "length_penalty": 1.0,
         "final_rubric_score": 1.0,
-        "reasoning_candidate_first": "The candidate answer matches the reference answer exactly, providing the correct number of weeks of paid parental leave for primary caregivers without any additional or missing information. The tone is clear and professional.",
-        "reasoning_reference_first": "The candidate answer accurately reflects the reference answer, providing the exact information requested without any additional or extraneous information. The tone is clear and professional.",
+        "reasoning_candidate_first": "The candidate answer accurately states the number of weeks of paid parental leave (16 weeks) and includes the source reference, matching the reference answer exactly. It is concise, complete, and maintains a clear and professional tone.",
+        "reasoning_reference_first": "The candidate answer accurately states the number of weeks of paid parental leave for primary caregivers as 16 weeks, matching the reference answer. It includes the source of the information, which adds credibility without being irrelevant padding. The answer is clear, professional, and directly addresses the question without unnecessary details.",
         "raw_output": {
-          "candidate_first": "{\"faithfulness\": 10, \"completeness\": 10, \"conciseness\": 10, \"tone\": 10, \"reasoning\": \"The candidate answer matches the reference answer exactly, providing the correct number of weeks of paid parental leave for primary caregivers without any additional or missing information. The tone is clear and professional.\"}",
-          "reference_first": "{\"faithfulness\": 10, \"completeness\": 10, \"conciseness\": 10, \"tone\": 10, \"reasoning\": \"The candidate answer accurately reflects the reference answer, providing the exact information requested without any additional or extraneous information. The tone is clear and professional.\"}"
+          "candidate_first": "{\n  \"faithfulness\": 10,\n  \"completeness\": 10,\n  \"conciseness\": 10,\n  \"tone\": 10,\n  \"reasoning\": \"The candidate answer accurately states the number of weeks of paid parental leave (16 weeks) and includes the source reference, matching the reference answer exactly. It is concise, complete, and maintains a clear and professional tone.\"\n}",
+          "reference_first": "{\n  \"faithfulness\": 10,\n  \"completeness\": 10,\n  \"conciseness\": 10,\n  \"tone\": 10,\n  \"reasoning\": \"The candidate answer accurately states the number of weeks of paid parental leave for primary caregivers as 16 weeks, matching the reference answer. It includes the source of the information, which adds credibility without being irrelevant padding. The answer is clear, professional, and directly addresses the question without unnecessary details.\"\n}"
         },
-        "prompt_tokens": 574,
-        "completion_tokens": 145
+        "prompt_tokens": 610,
+        "completion_tokens": 195
       }
     },
     {

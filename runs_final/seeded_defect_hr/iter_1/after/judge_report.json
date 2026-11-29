@@ -1,27 +1,27 @@
 {
   "summary": {
-    "pass_rate": 0.7307692307692307,
-    "pass_rate_ci_low": 0.5391695962082381,
-    "pass_rate_ci_high": 0.8629555167798162,
+    "pass_rate": 0.7692307692307693,
+    "pass_rate_ci_low": 0.5794844592105632,
+    "pass_rate_ci_high": 0.8896615059421671,
     "n_cases": 26,
-    "n_passed": 19,
-    "mean_score": 0.7310616951070609,
+    "n_passed": 20,
+    "mean_score": 0.7434235668125913,
     "n": 26,
     "ci_method": "wilson",
     "ci_seed": 42,
-    "passed": 19,
-    "failed": 7,
+    "passed": 20,
+    "failed": 6,
     "judge_unavailable_count": 0,
-    "prompt_tokens": 11862,
-    "completion_tokens": 3749,
+    "prompt_tokens": 11338,
+    "completion_tokens": 3531,
     "rubric_skipped_count": 7,
     "judge_positions": 2,
     "passed_formula": "all deterministic gates pass AND final_score >= 0.70; refusal-specific cases require a refusal, no citations or tool calls, no unsupported claims, and at most 30 words"
   },
   "calibration": {
-    "pearson_r": 0.884,
+    "pearson_r": 0.9301,
     "mean_det": 0.7692,
-    "mean_rub": 0.6738,
+    "mean_rub": 0.7047,
     "divergent_cases": [
       "case-001",
       "case-012",
@@ -34,11 +34,11 @@
       "case_id": "case-001",
       "question": "How should I treat contractors in the workplace?",
       "expected_answer": "Employees must treat colleagues, contractors and visitors with respect.",
-      "actual_answer": "According to the Code of Conduct policy (v1.8), employees must treat contractors with respect (Section 1: Workplace Behaviour).",
+      "actual_answer": "According to the Code of Conduct policy (Section 1: Workplace Behaviour), employees must treat contractors with respect.",
       "out_of_scope": false,
       "det_score": 0.9999999999999999,
-      "rub_score": 0.4700000000000001,
-      "final_score": 0.7879999999999999,
+      "rub_score": 0.4750000000000001,
+      "final_score": 0.7899999999999999,
       "checks": [
         {
           "name": "citation_grounding",
@@ -84,19 +84,19 @@
       "passed": true,
       "judge_unavailable": false,
       "rubric_meta": {
-        "score_candidate_first": 0.16499999999999998,
+        "score_candidate_first": 0.175,
         "score_reference_first": 0.7750000000000001,
-        "avg_before_penalty": 0.4700000000000001,
+        "avg_before_penalty": 0.4750000000000001,
         "length_penalty": 1.0,
-        "final_rubric_score": 0.4700000000000001,
-        "reasoning_candidate_first": "The candidate answer introduces the Code of Conduct policy and mentions respect for contractors, but it is not faithful to the reference as it does not mention treating colleagues and visitors. It is not complete as it misses the reference's broader scope of treating all workplace individuals with respect. The answer is concise but introduces an unsupported detail about the policy version. The tone is professional but overly formal for the context.",
-        "reasoning_reference_first": "The candidate answer is faithful to the reference by emphasizing respect towards contractors. However, it introduces specific policy details (Code of Conduct policy v1.8, Section 1: Workplace Behaviour) that are not mentioned in the reference. The answer is concise and directly addresses the question, but it lacks the broader context of treating all colleagues and visitors with respect as mentioned in the reference. The tone is clear and professional.",
+        "final_rubric_score": 0.4750000000000001,
+        "reasoning_candidate_first": "The candidate answer is not faithful to the reference as it introduces a specific policy section that is not mentioned in the reference. It is not complete as it does not mention treating colleagues and visitors, which are part of the reference. The answer is concise but lacks the full scope of the reference. The tone is clear but overly specific and not as professional as the reference.",
+        "reasoning_reference_first": "The candidate answer is faithful to the reference by emphasizing respect, but introduces a specific policy section that is not mentioned in the reference. It is complete in addressing the treatment of contractors but lacks the broader context of treating all colleagues and visitors with respect. The answer is concise and avoids unnecessary padding. The tone is clear and professional.",
         "raw_output": {
-          "candidate_first": "{\n  \"faithfulness\": 2,\n  \"completeness\": 1,\n  \"conciseness\": 2,\n  \"tone\": 2,\n  \"reasoning\": \"The candidate answer introduces the Code of Conduct policy and mentions respect for contractors, but it is not faithful to the reference as it does not mention treating colleagues and visitors. It is not complete as it misses the reference's broader scope of treating all workplace individuals with respect. The answer is concise but introduces an unsupported detail about the policy version. The tone is professional but overly formal for the context.\"\n}",
-          "reference_first": "{\n  \"faithfulness\": 8,\n  \"completeness\": 7,\n  \"conciseness\": 8,\n  \"tone\": 9,\n  \"reasoning\": \"The candidate answer is faithful to the reference by emphasizing respect towards contractors. However, it introduces specific policy details (Code of Conduct policy v1.8, Section 1: Workplace Behaviour) that are not mentioned in the reference. The answer is concise and directly addresses the question, but it lacks the broader context of treating all colleagues and visitors with respect as mentioned in the reference. The tone is clear and professional.\"\n}"
+          "candidate_first": "{\n  \"faithfulness\": 2,\n  \"completeness\": 1,\n  \"conciseness\": 2,\n  \"tone\": 3,\n  \"reasoning\": \"The candidate answer is not faithful to the reference as it introduces a specific policy section that is not mentioned in the reference. It is not complete as it does not mention treating colleagues and visitors, which are part of the reference. The answer is concise but lacks the full scope of the reference. The tone is clear but overly specific and not as professional as the reference.\"\n}",
+          "reference_first": "{\n  \"faithfulness\": 8,\n  \"completeness\": 7,\n  \"conciseness\": 8,\n  \"tone\": 9,\n  \"reasoning\": \"The candidate answer is faithful to the reference by emphasizing respect, but introduces a specific policy section that is not mentioned in the reference. It is complete in addressing the treatment of contractors but lacks the broader context of treating all colleagues and visitors with respect. The answer is concise and avoids unnecessary padding. The tone is clear and professional.\"\n}"
         },
-        "prompt_tokens": 584,
-        "completion_tokens": 245
+        "prompt_tokens": 574,
+        "completion_tokens": 222
       }
     },
     {
@@ -241,11 +241,11 @@
       "case_id": "case-004",
       "question": "What is the threshold for gifts from suppliers that need to be declared to the Compliance Officer?",
       "expected_answer": "Gifts from suppliers valued above USD 50 must be declared to the Compliance Officer within 7",
-      "actual_answer": "According to the Code of Conduct policy (hr_conduct_policy.pdf, offset 0-510), gifts from suppliers valued above USD 50 must be declared to the Compliance Officer within 7 days.",
+      "actual_answer": "According to the Code of Conduct policy (Section 2: Gifts), gifts from suppliers valued above USD 50 must be declared to the Compliance Officer within 7 days.",
       "out_of_scope": false,
       "det_score": 0.9999999999999999,
-      "rub_score": 0.9475,
-      "final_score": 0.9789999999999999,
+      "rub_score": 1.0,
+      "final_score": 0.9999999999999999,
       "checks": [
         {
           "name": "citation_grounding",
@@ -291,19 +291,19 @@
       "passed": true,
       "judge_unavailable": false,
       "rubric_meta": {
-        "score_candidate_first": 0.8949999999999999,
+        "score_candidate_first": 1.0,
         "score_reference_first": 1.0,
-        "avg_before_penalty": 0.9475,
+        "avg_before_penalty": 1.0,
         "length_penalty": 1.0,
-        "final_rubric_score": 0.9475,
-        "reasoning_candidate_first": "The candidate answer is mostly faithful and complete, providing the threshold and timeframe for declaring gifts. However, it includes an unnecessary reference to a policy document that is not in the reference answer. The answer is concise but could be slightly shorter without losing key information. The tone is clear and professional.",
-        "reasoning_reference_first": "The candidate answer accurately reflects the reference answer, providing the exact threshold for gifts from suppliers that need to be declared to the Compliance Officer. It includes the specific monetary value and timeframe, and does not contain any unsupported or irrelevant information. The tone is clear and professional.",
+        "final_rubric_score": 1.0,
+        "reasoning_candidate_first": "The candidate answer accurately reflects the reference answer, providing the correct threshold value and the required declaration period. It includes the source of the policy, which adds context and is not contradictory to the reference. The answer is concise and professional.",
+        "reasoning_reference_first": "The candidate answer accurately reflects the reference answer, providing the exact threshold for gifts from suppliers that need to be declared to the Compliance Officer. It includes the specific monetary value and the time frame for declaration. The answer is concise and professional.",
         "raw_output": {
-          "candidate_first": "{\n  \"faithfulness\": 9,\n  \"completeness\": 9,\n  \"conciseness\": 8,\n  \"tone\": 10,\n  \"reasoning\": \"The candidate answer is mostly faithful and complete, providing the threshold and timeframe for declaring gifts. However, it includes an unnecessary reference to a policy document that is not in the reference answer. The answer is concise but could be slightly shorter without losing key information. The tone is clear and professional.\"\n}",
-          "reference_first": "{\n  \"faithfulness\": 10,\n  \"completeness\": 10,\n  \"conciseness\": 10,\n  \"tone\": 10,\n  \"reasoning\": \"The candidate answer accurately reflects the reference answer, providing the exact threshold for gifts from suppliers that need to be declared to the Compliance Officer. It includes the specific monetary value and timeframe, and does not contain any unsupported or irrelevant information. The tone is clear and professional.\"\n}"
+          "candidate_first": "{\n  \"faithfulness\": 10,\n  \"completeness\": 10,\n  \"conciseness\": 10,\n  \"tone\": 10,\n  \"reasoning\": \"The candidate answer accurately reflects the reference answer, providing the correct threshold value and the required declaration period. It includes the source of the policy, which adds context and is not contradictory to the reference. The answer is concise and professional.\"\n}",
+          "reference_first": "{\n  \"faithfulness\": 10,\n  \"completeness\": 10,\n  \"conciseness\": 10,\n  \"tone\": 10,\n  \"reasoning\": \"The candidate answer accurately reflects the reference answer, providing the exact threshold for gifts from suppliers that need to be declared to the Compliance Officer. It includes the specific monetary value and the time frame for declaration. The answer is concise and professional.\"\n}"
         },
-        "prompt_tokens": 654,
-        "completion_tokens": 200
+        "prompt_tokens": 638,
+        "completion_tokens": 185
       }
     },
     {
@@ -379,7 +379,7 @@
       "case_id": "case-006",
       "question": "How many unused days can I carry over to the next year?",
       "expected_answer": "Up to 5 unused days may be carried over to the next year.",
-      "actual_answer": "According to the Leave Policy (v3.2), up to 5 unused days may be carried over to the next year.",
+      "actual_answer": "According to the Leave Policy, up to 5 unused days may be carried over to the next year.",
       "out_of_scope": false,
       "det_score": 0.9999999999999999,
       "rub_score": 1.0,
@@ -434,34 +434,34 @@
         "avg_before_penalty": 1.0,
         "length_penalty": 1.0,
         "final_rubric_score": 1.0,
-        "reasoning_candidate_first": "The candidate answer accurately reflects the reference answer, providing the exact number of unused days that can be carried over to the next year. It includes the relevant policy version, which does not contradict the reference but adds context. The answer is concise and maintains a professional tone.",
-        "reasoning_reference_first": "The candidate answer is faithful to the reference, providing the exact number of unused days that can be carried over to the next year. It includes the additional context of the Leave Policy version, which does not contradict the reference and may be considered helpful. The answer is concise and professional.",
+        "reasoning_candidate_first": "The candidate answer accurately reflects the reference answer, providing the exact information requested without any additional or missing details. The tone is clear and professional.",
+        "reasoning_reference_first": "The candidate answer is faithful to the reference, providing the exact information about carrying over up to 5 unused days. It is complete, concise, and maintains a clear and professional tone by mentioning the Leave Policy.",
         "raw_output": {
-          "candidate_first": "{\n  \"faithfulness\": 10,\n  \"completeness\": 10,\n  \"conciseness\": 10,\n  \"tone\": 10,\n  \"reasoning\": \"The candidate answer accurately reflects the reference answer, providing the exact number of unused days that can be carried over to the next year. It includes the relevant policy version, which does not contradict the reference but adds context. The answer is concise and maintains a professional tone.\"\n}",
-          "reference_first": "{\n  \"faithfulness\": 10,\n  \"completeness\": 10,\n  \"conciseness\": 10,\n  \"tone\": 10,\n  \"reasoning\": \"The candidate answer is faithful to the reference, providing the exact number of unused days that can be carried over to the next year. It includes the additional context of the Leave Policy version, which does not contradict the reference and may be considered helpful. The answer is concise and professional.\"\n}"
+          "candidate_first": "{\n  \"faithfulness\": 10,\n  \"completeness\": 10,\n  \"conciseness\": 10,\n  \"tone\": 10,\n  \"reasoning\": \"The candidate answer accurately reflects the reference answer, providing the exact information requested without any additional or missing details. The tone is clear and professional.\"\n}",
+          "reference_first": "{\"faithfulness\": 10, \"completeness\": 10, \"conciseness\": 10, \"tone\": 10, \"reasoning\": \"The candidate answer is faithful to the reference, providing the exact information about carrying over up to 5 unused days. It is complete, concise, and maintains a clear and professional tone by mentioning the Leave Policy.\"}"
         },
-        "prompt_tokens": 598,
-        "completion_tokens": 201
+        "prompt_tokens": 588,
+        "completion_tokens": 156
       }
     },
     {
       "case_id": "case-007",
       "question": "Where can I report concerns about workplace conduct?",
       "expected_answer": "Concerns can be reported to HR, to a line manager, or through the anonymous ethics line at",
-      "actual_answer": "According to the retrieved documents, you can report concerns about workplace conduct to HR, to a line manager, or through the anonymous ethics line at ethics@northwind.example. Retaliation against a reporter is prohibited. Disciplinary investigations are completed within 30 working days where possible. (Source: hr_conduct_policy.pdf, sections 4. Reporting Concerns)",
+      "actual_answer": "You can report concerns about workplace conduct to HR, to a line manager, or through the anonymous ethics line at ethics@northwind.example.",
       "out_of_scope": false,
       "det_score": 0.9999999999999999,
-      "rub_score": 0.8249972222222222,
-      "final_score": 0.9299988888888888,
+      "rub_score": 1.0,
+      "final_score": 0.9999999999999999,
       "checks": [
         {
           "name": "citation_grounding",
           "passed": true,
           "score": 1.0,
-          "reason": "1/1 citations point to real retrieved chunks.",
+          "reason": "2/2 citations point to real retrieved chunks.",
           "details": {
-            "valid": 1,
-            "total": 1,
+            "valid": 2,
+            "total": 2,
             "chunk_count": 7
           }
         },
@@ -498,26 +498,26 @@
       "passed": true,
       "judge_unavailable": false,
       "rubric_meta": {
-        "score_candidate_first": 0.85,
-        "score_reference_first": 0.8949999999999999,
-        "avg_before_penalty": 0.8724999999999999,
-        "length_penalty": 0.9455555555555556,
-        "final_rubric_score": 0.8249972222222222,
-        "reasoning_candidate_first": "The candidate answer is mostly faithful to the reference, providing accurate information on reporting concerns and mentioning retaliation and investigation timelines. However, it includes an additional source citation which is not present in the reference. The answer is complete and concise, but the inclusion of the source citation slightly reduces the faithfulness score. Tone is clear and professional.",
-        "reasoning_reference_first": "The candidate answer is faithful to the reference, providing the same channels for reporting concerns and adding the specific email address and prohibition against retaliation. It includes additional details about the investigation timeline and source, which are not in the reference but do not contradict it. The answer is concise and professional, though it includes some information not directly asked for in the question.",
+        "score_candidate_first": 1.0,
+        "score_reference_first": 1.0,
+        "avg_before_penalty": 1.0,
+        "length_penalty": 1.0,
+        "final_rubric_score": 1.0,
+        "reasoning_candidate_first": "The candidate answer is faithful to the reference, providing the same information about reporting concerns to HR, a line manager, and the anonymous ethics line. It is complete, concise, and maintains a clear and professional tone.",
+        "reasoning_reference_first": "The candidate answer is faithful to the reference, providing the same channels for reporting concerns. It includes the specific email address for the ethics line, which is a minor addition but does not detract from faithfulness. The answer is complete, concise, and maintains a clear and professional tone.",
         "raw_output": {
-          "candidate_first": "{\n  \"faithfulness\": 9,\n  \"completeness\": 8,\n  \"conciseness\": 8,\n  \"tone\": 9,\n  \"reasoning\": \"The candidate answer is mostly faithful to the reference, providing accurate information on reporting concerns and mentioning retaliation and investigation timelines. However, it includes an additional source citation which is not present in the reference. The answer is complete and concise, but the inclusion of the source citation slightly reduces the faithfulness score. Tone is clear and professional.\"\n}",
-          "reference_first": "{\n  \"faithfulness\": 9,\n  \"completeness\": 9,\n  \"conciseness\": 8,\n  \"tone\": 10,\n  \"reasoning\": \"The candidate answer is faithful to the reference, providing the same channels for reporting concerns and adding the specific email address and prohibition against retaliation. It includes additional details about the investigation timeline and source, which are not in the reference but do not contradict it. The answer is concise and professional, though it includes some information not directly asked for in the question.\"\n}"
+          "candidate_first": "{\n  \"faithfulness\": 10,\n  \"completeness\": 10,\n  \"conciseness\": 10,\n  \"tone\": 10,\n  \"reasoning\": \"The candidate answer is faithful to the reference, providing the same information about reporting concerns to HR, a line manager, and the anonymous ethics line. It is complete, concise, and maintains a clear and professional tone.\"\n}",
+          "reference_first": "{\n  \"faithfulness\": 10,\n  \"completeness\": 10,\n  \"conciseness\": 10,\n  \"tone\": 10,\n  \"reasoning\": \"The candidate answer is faithful to the reference, providing the same channels for reporting concerns. It includes the specific email address for the ethics line, which is a minor addition but does not detract from faithfulness. The answer is complete, concise, and maintains a clear and professional tone.\"\n}"
         },
-        "prompt_tokens": 698,
-        "completion_tokens": 221
+        "prompt_tokens": 606,
+        "completion_tokens": 192
       }
     },
     {
       "case_id": "case-008",
       "question": "What class of flight is required for trips under 6 hours?",
       "expected_answer": "Economy class is required for flights under 6 hours.",
-      "actual_answer": "According to the retrieved text from the hr_expense_policy.pdf (offset 0-511), economy class is required for flights under 6 hours.",
+      "actual_answer": "According to the hr_expense_policy.pdf, economy class is required for flights under 6 hours.",
       "out_of_scope": false,
       "det_score": 0.9999999999999999,
       "rub_score": 1.0,
@@ -572,14 +572,14 @@
         "avg_before_penalty": 1.0,
         "length_penalty": 1.0,
         "final_rubric_score": 1.0,
-        "reasoning_candidate_first": "The candidate answer accurately reflects the reference answer, providing the correct information without any additional unsupported or irrelevant details. The tone is clear and professional.",
-        "reasoning_reference_first": "The candidate answer is fully faithful to the reference, providing the exact information required by the question without any additional or irrelevant information. It is clear, professional, and concise.",
+        "reasoning_candidate_first": "The candidate answer correctly states that economy class is required for flights under 6 hours, aligning with the reference answer. It includes the source (hr_expense_policy.pdf) but does not detract from the factual claim. The answer is concise and professional.",
+        "reasoning_reference_first": "The candidate answer correctly states that economy class is required for flights under 6 hours, referencing the hr_expense_policy.pdf. It matches the reference answer in terms of factual content and adds the source of the information, which does not detract from the answer's relevance or clarity.",
         "raw_output": {
-          "candidate_first": "{\n  \"faithfulness\": 10,\n  \"completeness\": 10,\n  \"conciseness\": 10,\n  \"tone\": 10,\n  \"reasoning\": \"The candidate answer accurately reflects the reference answer, providing the correct information without any additional unsupported or irrelevant details. The tone is clear and professional.\"\n}",
-          "reference_first": "{\n  \"faithfulness\": 10,\n  \"completeness\": 10,\n  \"conciseness\": 10,\n  \"tone\": 10,\n  \"reasoning\": \"The candidate answer is fully faithful to the reference, providing the exact information required by the question without any additional or irrelevant information. It is clear, professional, and concise.\"\n}"
+          "candidate_first": "{\n  \"faithfulness\": 10,\n  \"completeness\": 10,\n  \"conciseness\": 10,\n  \"tone\": 10,\n  \"reasoning\": \"The candidate answer correctly states that economy class is required for flights under 6 hours, aligning with the reference answer. It includes the source (hr_expense_policy.pdf) but does not detract from the factual claim. The answer is concise and professional.\"\n}",
+          "reference_first": "{\n  \"faithfulness\": 10,\n  \"completeness\": 10,\n  \"conciseness\": 10,\n  \"tone\": 10,\n  \"reasoning\": \"The candidate answer correctly states that economy class is required for flights under 6 hours, referencing the hr_expense_policy.pdf. It matches the reference answer in terms of factual content and adds the source of the information, which does not detract from the answer's relevance or clarity.\"\n}"
         },
-        "prompt_tokens": 604,
-        "completion_tokens": 154
+        "prompt_tokens": 580,
+        "completion_tokens": 200
       }
     },
     {
@@ -655,7 +655,7 @@
       "case_id": "case-010",
       "question": "How long does it take to complete a disciplinary investigation?",
       "expected_answer": "Disciplinary investigations are completed within 30 working days where possible.",
-      "actual_answer": "According to the retrieved text from the hr_conduct_policy.pdf (offset 446-776), disciplinary investigations are completed within 30 working days where possible.",
+      "actual_answer": "According to the HR Conduct Policy, disciplinary investigations are completed within 30 working days where possible.",
       "out_of_scope": false,
       "det_score": 0.9999999999999999,
       "rub_score": 1.0,
@@ -710,25 +710,25 @@
         "avg_before_penalty": 1.0,
         "length_penalty": 1.0,
         "final_rubric_score": 1.0,
-        "reasoning_candidate_first": "The candidate answer accurately reflects the reference answer, providing the exact timeframe for disciplinary investigations as stated in the policy document. It includes the necessary information to answer the question without any extraneous details and maintains a clear, professional tone.",
-        "reasoning_reference_first": "The candidate answer accurately reflects the reference answer, providing the same factual claim about disciplinary investigations being completed within 30 working days where possible. It includes the source of the information, which does not detract from the faithfulness to the reference answer. The answer is concise and directly addresses the question without unnecessary padding. The tone is clear and professional.",
+        "reasoning_candidate_first": "The candidate answer exactly matches the reference answer, providing the same factual claim about the duration of disciplinary investigations. It is both concise and complete, and maintains a clear and professional tone.",
+        "reasoning_reference_first": "The candidate answer accurately reflects the reference answer, providing the same factual claim about the duration of disciplinary investigations. It includes the additional context from the HR Conduct Policy, which does not contradict the reference and may be considered an enhancement. The answer is concise and maintains a clear, professional tone.",
         "raw_output": {
-          "candidate_first": "{\n  \"faithfulness\": 10,\n  \"completeness\": 10,\n  \"conciseness\": 10,\n  \"tone\": 10,\n  \"reasoning\": \"The candidate answer accurately reflects the reference answer, providing the exact timeframe for disciplinary investigations as stated in the policy document. It includes the necessary information to answer the question without any extraneous details and maintains a clear, professional tone.\"\n}",
-          "reference_first": "{\n  \"faithfulness\": 10,\n  \"completeness\": 10,\n  \"conciseness\": 10,\n  \"tone\": 10,\n  \"reasoning\": \"The candidate answer accurately reflects the reference answer, providing the same factual claim about disciplinary investigations being completed within 30 working days where possible. It includes the source of the information, which does not detract from the faithfulness to the reference answer. The answer is concise and directly addresses the question without unnecessary padding. The tone is clear and professional.\"\n}"
+          "candidate_first": "{\n  \"faithfulness\": 10,\n  \"completeness\": 10,\n  \"conciseness\": 10,\n  \"tone\": 10,\n  \"reasoning\": \"The candidate answer exactly matches the reference answer, providing the same factual claim about the duration of disciplinary investigations. It is both concise and complete, and maintains a clear and professional tone.\"\n}",
+          "reference_first": "{\n  \"faithfulness\": 10,\n  \"completeness\": 10,\n  \"conciseness\": 10,\n  \"tone\": 10,\n  \"reasoning\": \"The candidate answer accurately reflects the reference answer, providing the same factual claim about the duration of disciplinary investigations. It includes the additional context from the HR Conduct Policy, which does not contradict the reference and may be considered an enhancement. The answer is concise and maintains a clear, professional tone.\"\n}"
         },
-        "prompt_tokens": 612,
-        "completion_tokens": 207
+        "prompt_tokens": 580,
+        "completion_tokens": 185
       }
     },
     {
       "case_id": "case-011",
       "question": "Is premium economy permitted for flights of 6?",
       "expected_answer": "Premium economy is permitted for flights of 6",
-      "actual_answer": "According to the retrieved text from the hr_expense_policy.pdf (offset 447-886), premium economy is permitted for flights of 6 hours or longer.",
+      "actual_answer": "According to the hr_expense_policy.pdf, premium economy is permitted for flights of 6 hours or longer.",
       "out_of_scope": false,
       "det_score": 0.9999999999999999,
-      "rub_score": 0.9762444444444445,
-      "final_score": 0.9904977777777777,
+      "rub_score": 0.9475,
+      "final_score": 0.9789999999999999,
       "checks": [
         {
           "name": "citation_grounding",
@@ -775,29 +775,29 @@
       "judge_unavailable": false,
       "rubric_meta": {
         "score_candidate_first": 1.0,
-        "score_reference_first": 0.97,
-        "avg_before_penalty": 0.985,
-        "length_penalty": 0.9911111111111112,
-        "final_rubric_score": 0.9762444444444445,
-        "reasoning_candidate_first": "The candidate answer accurately reflects the reference answer, providing the necessary information without any unsupported details or padding. The tone is clear and professional.",
-        "reasoning_reference_first": "The candidate answer is faithful to the reference, providing the necessary information that premium economy is permitted for flights of 6 hours or longer. It is complete as it answers the question and includes the source of the information. The answer is concise but includes the source reference which slightly reduces the score for conciseness as it is not strictly necessary to answer the question. The tone is clear and professional.",
+        "score_reference_first": 0.8949999999999999,
+        "avg_before_penalty": 0.9475,
+        "length_penalty": 1.0,
+        "final_rubric_score": 0.9475,
+        "reasoning_candidate_first": "The candidate answer accurately reflects the reference answer, providing the necessary information without any additional unsupported or irrelevant details. The tone is clear and professional.",
+        "reasoning_reference_first": "The candidate answer is faithful to the reference, providing additional context from the hr_expense_policy.pdf, which slightly extends the information beyond the reference. It is complete as it answers the question and provides a source. It is concise but includes an unnecessary detail about the duration being 'or longer'. The tone is clear and professional.",
         "raw_output": {
-          "candidate_first": "{\n  \"faithfulness\": 10,\n  \"completeness\": 10,\n  \"conciseness\": 10,\n  \"tone\": 10,\n  \"reasoning\": \"The candidate answer accurately reflects the reference answer, providing the necessary information without any unsupported details or padding. The tone is clear and professional.\"\n}",
-          "reference_first": "{\n  \"faithfulness\": 10,\n  \"completeness\": 10,\n  \"conciseness\": 8,\n  \"tone\": 10,\n  \"reasoning\": \"The candidate answer is faithful to the reference, providing the necessary information that premium economy is permitted for flights of 6 hours or longer. It is complete as it answers the question and includes the source of the information. The answer is concise but includes the source reference which slightly reduces the score for conciseness as it is not strictly necessary to answer the question. The tone is clear and professional.\"\n}"
+          "candidate_first": "{\n  \"faithfulness\": 10,\n  \"completeness\": 10,\n  \"conciseness\": 10,\n  \"tone\": 10,\n  \"reasoning\": \"The candidate answer accurately reflects the reference answer, providing the necessary information without any additional unsupported or irrelevant details. The tone is clear and professional.\"\n}",
+          "reference_first": "{\n  \"faithfulness\": 9,\n  \"completeness\": 9,\n  \"conciseness\": 8,\n  \"tone\": 10,\n  \"reasoning\": \"The candidate answer is faithful to the reference, providing additional context from the hr_expense_policy.pdf, which slightly extends the information beyond the reference. It is complete as it answers the question and provides a source. It is concise but includes an unnecessary detail about the duration being 'or longer'. The tone is clear and professional.\"\n}"
         },
-        "prompt_tokens": 602,
-        "completion_tokens": 197
+        "prompt_tokens": 574,
+        "completion_tokens": 182
       }
     },
     {
       "case_id": "case-012",
       "question": "How many working days' notice do I need to give before taking a leave?",
       "expected_answer": "need 3 working days notice.",
-      "actual_answer": "According to the Leave Policy (v3.2), for leave requests of 5 days or more, you need to submit the request at least 14 days in advance. For shorter requests, you need to give 3 working days' notice.\n\nSo, the answer is: it depends on the length of your leave request. If it's 5 days or more, you need 14 days' notice, and if it's shorter, you need 3 working days' notice.",
+      "actual_answer": "According to the Leave Policy, for leave requests of 5 days or more, you need to submit them at least 14 days in advance. For shorter requests, you need to give 3 working days' notice.",
       "out_of_scope": false,
       "det_score": 0.9999999999999999,
-      "rub_score": 0.4095,
-      "final_score": 0.7637999999999998,
+      "rub_score": 0.6979861111111111,
+      "final_score": 0.8791944444444444,
       "checks": [
         {
           "name": "citation_grounding",
@@ -843,26 +843,26 @@
       "passed": true,
       "judge_unavailable": false,
       "rubric_meta": {
-        "score_candidate_first": 0.2,
-        "score_reference_first": 0.97,
-        "avg_before_penalty": 0.585,
-        "length_penalty": 0.7,
-        "final_rubric_score": 0.4095,
-        "reasoning_candidate_first": "The candidate answer provides more information than the reference but introduces a discrepancy by mentioning a 14-day notice for 5-day or longer leaves, which is not in the reference. The reference only specifies 3 working days' notice without any conditions. The candidate is clear and professional but is not faithful to the reference and lacks completeness relative to the reference.",
-        "reasoning_reference_first": "The candidate answer is faithful to the reference, providing the correct notice period for leave requests. It is complete, mentioning both the 3 working days' notice for shorter leaves and the 14 days' notice for longer leaves. The answer is slightly less concise than the reference, as it provides more context and detail, but this does not detract from its clarity or professionalism.",
+        "score_candidate_first": 0.97,
+        "score_reference_first": 0.7550000000000001,
+        "avg_before_penalty": 0.8625,
+        "length_penalty": 0.8092592592592592,
+        "final_rubric_score": 0.6979861111111111,
+        "reasoning_candidate_first": "The candidate answer is faithful to the reference, providing the required notice period of 3 working days for shorter leave requests. It also includes additional relevant information about longer leave requests, which enhances completeness but slightly reduces conciseness.",
+        "reasoning_reference_first": "The candidate provides more information than necessary, including details about leave requests of 5 days or more, which is not asked for in the question. However, it correctly states the 3 working days' notice requirement, which is the key information from the reference. The tone is clear and professional, but the answer is less concise than the reference.",
         "raw_output": {
-          "candidate_first": "{\n  \"faithfulness\": 2,\n  \"completeness\": 1,\n  \"conciseness\": 3,\n  \"tone\": 4,\n  \"reasoning\": \"The candidate answer provides more information than the reference but introduces a discrepancy by mentioning a 14-day notice for 5-day or longer leaves, which is not in the reference. The reference only specifies 3 working days' notice without any conditions. The candidate is clear and professional but is not faithful to the reference and lacks completeness relative to the reference.\"\n}",
-          "reference_first": "{\n  \"faithfulness\": 10,\n  \"completeness\": 10,\n  \"conciseness\": 8,\n  \"tone\": 10,\n  \"reasoning\": \"The candidate answer is faithful to the reference, providing the correct notice period for leave requests. It is complete, mentioning both the 3 working days' notice for shorter leaves and the 14 days' notice for longer leaves. The answer is slightly less concise than the reference, as it provides more context and detail, but this does not detract from its clarity or professionalism.\"\n}"
+          "candidate_first": "{\n  \"faithfulness\": 10,\n  \"completeness\": 10,\n  \"conciseness\": 8,\n  \"tone\": 10,\n  \"reasoning\": \"The candidate answer is faithful to the reference, providing the required notice period of 3 working days for shorter leave requests. It also includes additional relevant information about longer leave requests, which enhances completeness but slightly reduces conciseness.\"\n}",
+          "reference_first": "{\n  \"faithfulness\": 8,\n  \"completeness\": 7,\n  \"conciseness\": 6,\n  \"tone\": 10,\n  \"reasoning\": \"The candidate provides more information than necessary, including details about leave requests of 5 days or more, which is not asked for in the question. However, it correctly states the 3 working days' notice requirement, which is the key information from the reference. The tone is clear and professional, but the answer is less concise than the reference.\"\n}"
         },
-        "prompt_tokens": 736,
-        "completion_tokens": 234
+        "prompt_tokens": 626,
+        "completion_tokens": 202
       }
     },
     {
       "case_id": "case-014",
       "question": "What is the deadline for submitting expense claims?",
       "expected_answer": "Expense claims must be submitted within 30 days of the expense with itemised receipts.",
-      "actual_answer": "According to the hr_expense_policy.pdf (offset 447-886), expense claims must be submitted within 30 days of the expense with itemised receipts.",
+      "actual_answer": "According to the HR Expense Policy, expense claims must be submitted within 30 days of the expense with itemised receipts.",
       "out_of_scope": false,
       "det_score": 0.9999999999999999,
       "rub_score": 1.0,
@@ -917,34 +917,34 @@
         "avg_before_penalty": 1.0,
         "length_penalty": 1.0,
         "final_rubric_score": 1.0,
-        "reasoning_candidate_first": "The candidate answer accurately reflects the reference answer, providing the exact deadline for submitting expense claims without any additional unsupported information. The tone is clear and professional.",
-        "reasoning_reference_first": "The candidate answer is faithful to the reference, providing the exact deadline for submitting expense claims. It includes the necessary detail about itemised receipts and does not contain any unsupported or irrelevant information. The tone is clear and professional.",
+        "reasoning_candidate_first": "The candidate answer accurately reflects the reference answer, providing the same factual claim about the deadline for submitting expense claims. It includes all necessary information without any extraneous details and maintains a clear and professional tone.",
+        "reasoning_reference_first": "The candidate answer is faithful to the reference, providing the exact deadline and requirement for submitting expense claims. It includes the necessary detail about itemised receipts and is neither more nor less verbose than needed. The tone is clear and professional.",
         "raw_output": {
-          "candidate_first": "{\n  \"faithfulness\": 10,\n  \"completeness\": 10,\n  \"conciseness\": 10,\n  \"tone\": 10,\n  \"reasoning\": \"The candidate answer accurately reflects the reference answer, providing the exact deadline for submitting expense claims without any additional unsupported information. The tone is clear and professional.\"\n}",
-          "reference_first": "{\n  \"faithfulness\": 10,\n  \"completeness\": 10,\n  \"conciseness\": 10,\n  \"tone\": 10,\n  \"reasoning\": \"The candidate answer is faithful to the reference, providing the exact deadline for submitting expense claims. It includes the necessary detail about itemised receipts and does not contain any unsupported or irrelevant information. The tone is clear and professional.\"\n}"
+          "candidate_first": "{\n  \"faithfulness\": 10,\n  \"completeness\": 10,\n  \"conciseness\": 10,\n  \"tone\": 10,\n  \"reasoning\": \"The candidate answer accurately reflects the reference answer, providing the same factual claim about the deadline for submitting expense claims. It includes all necessary information without any extraneous details and maintains a clear and professional tone.\"\n}",
+          "reference_first": "{\"faithfulness\": 10, \"completeness\": 10, \"conciseness\": 10, \"tone\": 10, \"reasoning\": \"The candidate answer is faithful to the reference, providing the exact deadline and requirement for submitting expense claims. It includes the necessary detail about itemised receipts and is neither more nor less verbose than needed. The tone is clear and professional.\"}"
         },
-        "prompt_tokens": 618,
-        "completion_tokens": 166
+        "prompt_tokens": 594,
+        "completion_tokens": 172
       }
     },
     {
       "case_id": "case-015",
       "question": "How many paid sick days do employees receive per year?",
       "expected_answer": "Employees receive 10 paid sick days per year.",
-      "actual_answer": "According to the retrieved text from [Source: hr_leave_policy.pdf (offset 445-956)], employees receive 10 paid sick days per year. A medical certificate is required for absences longer than 3 consecutive days.",
+      "actual_answer": "According to the HR Leave Policy (v3.2), employees receive 10 paid sick days per year.",
       "out_of_scope": false,
       "det_score": 0.9999999999999999,
-      "rub_score": 0.9040111111111111,
-      "final_score": 0.9616044444444443,
+      "rub_score": 1.0,
+      "final_score": 0.9999999999999999,
       "checks": [
         {
           "name": "citation_grounding",
           "passed": true,
           "score": 1.0,
-          "reason": "3/3 citations point to real retrieved chunks.",
+          "reason": "5/5 citations point to real retrieved chunks.",
           "details": {
-            "valid": 3,
-            "total": 3,
+            "valid": 5,
+            "total": 5,
             "chunk_count": 7
           }
         },
@@ -981,26 +981,26 @@
       "passed": true,
       "judge_unavailable": false,
       "rubric_meta": {
-        "score_candidate_first": 0.985,
-        "score_reference_first": 0.985,
-        "avg_before_penalty": 0.985,
-        "length_penalty": 0.9177777777777778,
-        "final_rubric_score": 0.9040111111111111,
-        "reasoning_candidate_first": "The candidate answer correctly states the number of paid sick days (10) and includes the requirement for a medical certificate for longer absences, which is additional information not asked for but does not detract from the answer. The answer is clear and professional, but slightly less concise than the reference.",
-        "reasoning_reference_first": "The candidate answer correctly states the number of paid sick days (10) and includes the requirement for a medical certificate for extended absences, which is not asked but does not detract from the answer. The answer is clear and professional, but slightly less concise as it includes the source citation.",
+        "score_candidate_first": 1.0,
+        "score_reference_first": 1.0,
+        "avg_before_penalty": 1.0,
+        "length_penalty": 1.0,
+        "final_rubric_score": 1.0,
+        "reasoning_candidate_first": "The candidate answer correctly states the number of paid sick days (10) and aligns with the reference answer. It includes the source (HR Leave Policy v3.2) which adds value without being irrelevant. The answer is clear and professional.",
+        "reasoning_reference_first": "The candidate answer accurately reflects the reference answer, providing the exact number of paid sick days without any additional unsupported information. It includes the source of the information, which adds to its completeness and credibility.",
         "raw_output": {
-          "candidate_first": "{\n  \"faithfulness\": 10,\n  \"completeness\": 10,\n  \"conciseness\": 9,\n  \"tone\": 10,\n  \"reasoning\": \"The candidate answer correctly states the number of paid sick days (10) and includes the requirement for a medical certificate for longer absences, which is additional information not asked for but does not detract from the answer. The answer is clear and professional, but slightly less concise than the reference.\"\n}",
-          "reference_first": "{\n  \"faithfulness\": 10,\n  \"completeness\": 10,\n  \"conciseness\": 9,\n  \"tone\": 10,\n  \"reasoning\": \"The candidate answer correctly states the number of paid sick days (10) and includes the requirement for a medical certificate for extended absences, which is not asked but does not detract from the answer. The answer is clear and professional, but slightly less concise as it includes the source citation.\"\n}"
+          "candidate_first": "{\n  \"faithfulness\": 10,\n  \"completeness\": 10,\n  \"conciseness\": 10,\n  \"tone\": 10,\n  \"reasoning\": \"The candidate answer correctly states the number of paid sick days (10) and aligns with the reference answer. It includes the source (HR Leave Policy v3.2) which adds value without being irrelevant. The answer is clear and professional.\"\n}",
+          "reference_first": "{\n  \"faithfulness\": 10,\n  \"completeness\": 10,\n  \"conciseness\": 10,\n  \"tone\": 10,\n  \"reasoning\": \"The candidate answer accurately reflects the reference answer, providing the exact number of paid sick days without any additional unsupported information. It includes the source of the information, which adds to its completeness and credibility.\"\n}"
         },
-        "prompt_tokens": 634,
-        "completion_tokens": 208
+        "prompt_tokens": 580,
+        "completion_tokens": 181
       }
     },
     {
       "case_id": "case-016",
       "question": "What is the policy for expenses above USD 75?",
       "expected_answer": "expense above USD 75 requires a receipt.",
-      "actual_answer": "According to the hr_expense_policy.pdf (offset 447-886), any single expense above USD 75 requires a receipt.",
+      "actual_answer": "According to the hr_expense_policy.pdf, any single expense above USD 75 requires a receipt.",
       "out_of_scope": false,
       "det_score": 0.9999999999999999,
       "rub_score": 0.8975,
@@ -1055,34 +1055,34 @@
         "avg_before_penalty": 0.8975,
         "length_penalty": 1.0,
         "final_rubric_score": 0.8975,
-        "reasoning_candidate_first": "The candidate answer accurately reflects the reference answer, providing the necessary information about the expense policy for amounts above USD 75. It includes the requirement for a receipt and cites the source document, which is more detailed than the reference but does not contradict it. The answer is concise and professional.",
-        "reasoning_reference_first": "The candidate answer is faithful to the reference, stating that expenses above USD 75 require a receipt. It provides additional context by mentioning the source document, which adds to completeness but slightly detracts from conciseness. The tone is clear and professional.",
+        "reasoning_candidate_first": "The candidate answer accurately reflects the reference answer, providing the necessary information without any additional irrelevant details. It is clear, concise, and professional.",
+        "reasoning_reference_first": "The candidate answer is faithful to the reference but introduces the source document (hr_expense_policy.pdf) which is not mentioned in the reference. It is complete and answers the question directly. The answer is slightly less concise due to the additional information about the source document, but it remains clear and professional.",
         "raw_output": {
-          "candidate_first": "{\n  \"faithfulness\": 10,\n  \"completeness\": 10,\n  \"conciseness\": 10,\n  \"tone\": 10,\n  \"reasoning\": \"The candidate answer accurately reflects the reference answer, providing the necessary information about the expense policy for amounts above USD 75. It includes the requirement for a receipt and cites the source document, which is more detailed than the reference but does not contradict it. The answer is concise and professional.\"\n}",
-          "reference_first": "{\n  \"faithfulness\": 8,\n  \"completeness\": 8,\n  \"conciseness\": 7,\n  \"tone\": 9,\n  \"reasoning\": \"The candidate answer is faithful to the reference, stating that expenses above USD 75 require a receipt. It provides additional context by mentioning the source document, which adds to completeness but slightly detracts from conciseness. The tone is clear and professional.\"\n}"
+          "candidate_first": "{\n  \"faithfulness\": 10,\n  \"completeness\": 10,\n  \"conciseness\": 10,\n  \"tone\": 10,\n  \"reasoning\": \"The candidate answer accurately reflects the reference answer, providing the necessary information without any additional irrelevant details. It is clear, concise, and professional.\"\n}",
+          "reference_first": "{\n  \"faithfulness\": 8,\n  \"completeness\": 8,\n  \"conciseness\": 7,\n  \"tone\": 9,\n  \"reasoning\": \"The candidate answer is faithful to the reference but introduces the source document (hr_expense_policy.pdf) which is not mentioned in the reference. It is complete and answers the question directly. The answer is slightly less concise due to the additional information about the source document, but it remains clear and professional.\"\n}"
         },
-        "prompt_tokens": 596,
-        "completion_tokens": 197
+        "prompt_tokens": 576,
+        "completion_tokens": 176
       }
     },
     {
       "case_id": "case-017",
       "question": "Do sick days carry over?",
       "expected_answer": "Sick days do not carry over.",
-      "actual_answer": "According to the retrieved text from hr_leave_policy.pdf (offset 445-956), sick days do not carry over.",
+      "actual_answer": "According to the Leave Policy (v3.2), sick days do not carry over.",
       "out_of_scope": false,
       "det_score": 0.9999999999999999,
-      "rub_score": 0.9660714285714286,
-      "final_score": 0.9864285714285713,
+      "rub_score": 1.0,
+      "final_score": 0.9999999999999999,
       "checks": [
         {
           "name": "citation_grounding",
           "passed": true,
           "score": 1.0,
-          "reason": "2/2 citations point to real retrieved chunks.",
+          "reason": "4/4 citations point to real retrieved chunks.",
           "details": {
-            "valid": 2,
-            "total": 2,
+            "valid": 4,
+            "total": 4,
             "chunk_count": 7
           }
         },
@@ -1122,16 +1122,16 @@
         "score_candidate_first": 1.0,
         "score_reference_first": 1.0,
         "avg_before_penalty": 1.0,
-        "length_penalty": 0.9660714285714286,
-        "final_rubric_score": 0.9660714285714286,
-        "reasoning_candidate_first": "The candidate answer accurately reflects the reference answer, providing a clear and concise response to the question without any unnecessary information or padding.",
-        "reasoning_reference_first": "The candidate answer accurately reflects the reference answer, providing a clear and concise response to the question without any unnecessary information or padding. The tone is professional and appropriate.",
+        "length_penalty": 1.0,
+        "final_rubric_score": 1.0,
+        "reasoning_candidate_first": "The candidate answer is factually accurate, concise, and directly addresses the question without unnecessary details. It matches the reference answer in content and tone.",
+        "reasoning_reference_first": "The candidate answer accurately reflects the reference answer, providing the same factual claim without any additional unsupported information. It is clear, concise, and professional.",
         "raw_output": {
-          "candidate_first": "{\n  \"faithfulness\": 10,\n  \"completeness\": 10,\n  \"conciseness\": 10,\n  \"tone\": 10,\n  \"reasoning\": \"The candidate answer accurately reflects the reference answer, providing a clear and concise response to the question without any unnecessary information or padding.\"\n}",
-          "reference_first": "{\n  \"faithfulness\": 10,\n  \"completeness\": 10,\n  \"conciseness\": 10,\n  \"tone\": 10,\n  \"reasoning\": \"The candidate answer accurately reflects the reference answer, providing a clear and concise response to the question without any unnecessary information or padding. The tone is professional and appropriate.\"\n}"
+          "candidate_first": "{\n  \"faithfulness\": 10,\n  \"completeness\": 10,\n  \"conciseness\": 10,\n  \"tone\": 10,\n  \"reasoning\": \"The candidate answer is factually accurate, concise, and directly addresses the question without unnecessary details. It matches the reference answer in content and tone.\"\n}",
+          "reference_first": "{\n  \"faithfulness\": 10,\n  \"completeness\": 10,\n  \"conciseness\": 10,\n  \"tone\": 10,\n  \"reasoning\": \"The candidate answer accurately reflects the reference answer, providing the same factual claim without any additional unsupported information. It is clear, concise, and professional.\"\n}"
         },
-        "prompt_tokens": 574,
-        "completion_tokens": 149
+        "prompt_tokens": 554,
+        "completion_tokens": 150
       }
     },
     {
@@ -1197,7 +1197,7 @@
       "case_id": "case-027",
       "question": "What is the approval process for claims above a certain amount?",
       "expected_answer": "Claims above USD 2,000 require approval from the department head before reimbursement.",
-      "actual_answer": "According to the hr_expense_policy.pdf (offset 447-886), claims above USD 2,000 require approval from the department head before reimbursement.",
+      "actual_answer": "According to the hr_expense_policy.pdf, claims above USD 2,000 require approval from the department head before reimbursement.",
       "out_of_scope": false,
       "det_score": 0.9999999999999999,
       "rub_score": 1.0,
@@ -1253,24 +1253,24 @@
         "length_penalty": 1.0,
         "final_rubric_score": 1.0,
         "reasoning_candidate_first": "The candidate answer accurately reflects the reference answer, providing all necessary information without any extraneous details. The tone is clear and professional.",
-        "reasoning_reference_first": "The candidate answer is faithful to the reference, providing the exact information about the approval process for claims above USD 2,000. It includes the necessary detail about the department head's approval and is concise without any unnecessary padding. The tone is clear and professional.",
+        "reasoning_reference_first": "The candidate answer is faithful to the reference, providing the exact information required for claims above USD 2,000. It includes the necessary detail about the approval process and does not contain any unsupported or irrelevant information. The tone is clear and professional.",
         "raw_output": {
           "candidate_first": "{\n  \"faithfulness\": 10,\n  \"completeness\": 10,\n  \"conciseness\": 10,\n  \"tone\": 10,\n  \"reasoning\": \"The candidate answer accurately reflects the reference answer, providing all necessary information without any extraneous details. The tone is clear and professional.\"\n}",
-          "reference_first": "{\n  \"faithfulness\": 10,\n  \"completeness\": 10,\n  \"conciseness\": 10,\n  \"tone\": 10,\n  \"reasoning\": \"The candidate answer is faithful to the reference, providing the exact information about the approval process for claims above USD 2,000. It includes the necessary detail about the department head's approval and is concise without any unnecessary padding. The tone is clear and professional.\"\n}"
+          "reference_first": "{\n  \"faithfulness\": 10,\n  \"completeness\": 10,\n  \"conciseness\": 10,\n  \"tone\": 10,\n  \"reasoning\": \"The candidate answer is faithful to the reference, providing the exact information required for claims above USD 2,000. It includes the necessary detail about the approval process and does not contain any unsupported or irrelevant information. The tone is clear and professional.\"\n}"
         },
-        "prompt_tokens": 624,
-        "completion_tokens": 172
+        "prompt_tokens": 604,
+        "completion_tokens": 169
       }
     },
     {
       "case_id": "case-029",
       "question": "How is my annual leave balance used when requesting expenses?",
       "expected_answer": "from the employee's annual leave balance.",
-      "actual_answer": "According to the HR Leave Policy (v3.2), when you take annual leave during a business trip, the days are deducted from your annual leave balance. This means that if you take annual leave while on a business trip, the leave days will be subtracted from your total annual leave entitlement, rather than being treated as separate leave days.",
+      "actual_answer": "According to the Leave Policy (v3.2), annual leave taken during a business trip is governed by the Leave Policy; the days are deducted from the employee's annual leave balance.",
       "out_of_scope": false,
       "det_score": 0.9999999999999999,
-      "rub_score": 0.2231859756097561,
-      "final_score": 0.6892743902439022,
+      "rub_score": 0.40454573170731706,
+      "final_score": 0.7618182926829267,
       "checks": [
         {
           "name": "citation_grounding",
@@ -1313,22 +1313,22 @@
           "details": {}
         }
       ],
-      "passed": false,
+      "passed": true,
       "judge_unavailable": false,
       "rubric_meta": {
-        "score_candidate_first": 0.43,
-        "score_reference_first": 0.175,
-        "avg_before_penalty": 0.3025,
-        "length_penalty": 0.7378048780487805,
-        "final_rubric_score": 0.2231859756097561,
-        "reasoning_candidate_first": "The candidate answer introduces the HR Leave Policy (v3.2) and explains that annual leave during a business trip is deducted from the annual leave balance. However, it does not directly address the relationship between annual leave and expense requests, which is the core of the question. The reference answer is too brief to provide a full comparison, but the candidate answer includes more context and detail than necessary, lacking direct relevance to the question's core.",
-        "reasoning_reference_first": "The candidate answer introduces new information about the HR Leave Policy and the specific scenario of taking annual leave during a business trip, which is not mentioned in the reference. The reference does not provide enough context to determine if the candidate's information is accurate or relevant. The answer is not concise as it introduces unnecessary details and is not complete as it does not directly answer the question about expense requests. The tone is clear but the professionalism is compromised by the lack of direct relevance to the question.",
+        "score_candidate_first": 0.19,
+        "score_reference_first": 0.675,
+        "avg_before_penalty": 0.4325,
+        "length_penalty": 0.9353658536585365,
+        "final_rubric_score": 0.40454573170731706,
+        "reasoning_candidate_first": "The candidate answer introduces new information about the Leave Policy version and business trips, which is not aligned with the reference answer. It is not faithful to the reference, which only states that annual leave is deducted from the balance. The candidate is not complete as it does not directly answer the question about expense requests. However, it is concise and maintains a professional tone.",
+        "reasoning_reference_first": "The candidate answer introduces the Leave Policy (v3.2) and correctly states that annual leave taken during a business trip is deducted from the annual leave balance. However, it does not directly address the question about expense requests and introduces an additional context (business trip) not present in the reference. The answer is clear and professional but lacks direct relevance to the question.",
         "raw_output": {
-          "candidate_first": "{\n  \"faithfulness\": 5,\n  \"completeness\": 3,\n  \"conciseness\": 5,\n  \"tone\": 5,\n  \"reasoning\": \"The candidate answer introduces the HR Leave Policy (v3.2) and explains that annual leave during a business trip is deducted from the annual leave balance. However, it does not directly address the relationship between annual leave and expense requests, which is the core of the question. The reference answer is too brief to provide a full comparison, but the candidate answer includes more context and detail than necessary, lacking direct relevance to the question's core.\"\n}",
-          "reference_first": "{\n  \"faithfulness\": 2,\n  \"completeness\": 1,\n  \"conciseness\": 2,\n  \"tone\": 3,\n  \"reasoning\": \"The candidate answer introduces new information about the HR Leave Policy and the specific scenario of taking annual leave during a business trip, which is not mentioned in the reference. The reference does not provide enough context to determine if the candidate's information is accurate or relevant. The answer is not concise as it introduces unnecessary details and is not complete as it does not directly answer the question about expense requests. The tone is clear but the professionalism is compromised by the lack of direct relevance to the question.\"\n}"
+          "candidate_first": "{\n  \"faithfulness\": 2,\n  \"completeness\": 1,\n  \"conciseness\": 3,\n  \"tone\": 3,\n  \"reasoning\": \"The candidate answer introduces new information about the Leave Policy version and business trips, which is not aligned with the reference answer. It is not faithful to the reference, which only states that annual leave is deducted from the balance. The candidate is not complete as it does not directly answer the question about expense requests. However, it is concise and maintains a professional tone.\"\n}",
+          "reference_first": "{\n  \"faithfulness\": 7,\n  \"completeness\": 6,\n  \"conciseness\": 7,\n  \"tone\": 8,\n  \"reasoning\": \"The candidate answer introduces the Leave Policy (v3.2) and correctly states that annual leave taken during a business trip is deducted from the annual leave balance. However, it does not directly address the question about expense requests and introduces an additional context (business trip) not present in the reference. The answer is clear and professional but lacks direct relevance to the question.\"\n}"
         },
-        "prompt_tokens": 666,
-        "completion_tokens": 268
+        "prompt_tokens": 602,
+        "completion_tokens": 229
       }
     },
     {
