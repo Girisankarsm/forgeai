@@ -263,6 +263,76 @@ def test_run_state_returns_persisted_budget_and_intake_metadata(
     assert data["intake_answers"] == {"q1": "Answer one.", "q2": "Answer two."}
 
 
+def test_scorecard_maps_historical_optimizer_category(
+    client: TestClient, tmp_path: Path, monkeypatch
+):
+    run_id = "test_historical_category"
+    run_dir = tmp_path / run_id
+    run_dir.mkdir()
+    (run_dir / "scorecard.json").write_text(
+        json.dumps(
+            {
+                "run_id": run_id,
+                "final_score": 0.588,
+                "iterations": [
+                    {
+                        "n_cases": 17,
+                        "n_passed": 10,
+                        "score_mean": 0.588,
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    (run_dir / "judge_report.json").write_text(
+        json.dumps(
+            {
+                "cases": [
+                    {
+                        "case_id": "case-014",
+                        "passed": False,
+                        "failure_category": "other",
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    (run_dir / "evalset.json").write_text(
+        json.dumps({"cases": [{"id": "case-014", "case_type": "answerable"}]}),
+        encoding="utf-8",
+    )
+    (run_dir / "optimizer_changelog.json").write_text(
+        json.dumps(
+            [
+                {
+                    "iteration": 1,
+                    "patches": [
+                        {
+                            "op": "add_prompt_rule",
+                            "targets_failure_ids": ["case-014"],
+                        }
+                    ],
+                    "per_category_failures": {"hallucination": 1},
+                    "failure_ids_addressed": ["case-014"],
+                    "kept": False,
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    from forgeai.api import main as api_main
+
+    monkeypatch.setattr(api_main, "_run_path", lambda _: run_dir)
+
+    response = client.get(f"/api/runs/{run_id}/scorecard")
+
+    assert response.status_code == 200
+    assert response.json()["case_results"][0]["failure_category"] == "hallucination"
+
+
 def test_scorecard_includes_eval_generation_warning(
     client: TestClient, tmp_path: Path, monkeypatch
 ):

@@ -214,7 +214,7 @@ describe("02 Build Page", () => {
       ),
     );
     renderBuild();
-    expect(await screen.findByText("Previous stage error.")).toBeInTheDocument();
+    expect((await screen.findAllByText("Previous stage error.")).length).toBeGreaterThan(0);
 
     await act(async () => {
       latestEventSource?.emit("stage_failed", {
@@ -382,7 +382,9 @@ describe("02 Build Page", () => {
     );
     renderBuild();
 
-    expect(await screen.findByRole("heading", { name: "Complete" })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("heading", { name: "Build complete" }),
+    ).toBeInTheDocument();
     expect(screen.queryByText("Stage groundability Failed")).not.toBeInTheDocument();
     expect(screen.queryByText("Recovered failure.")).not.toBeInTheDocument();
   });

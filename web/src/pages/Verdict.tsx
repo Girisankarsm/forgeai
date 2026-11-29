@@ -330,8 +330,10 @@ export default function Verdict() {
   const noOptimizerReason =
     scorecard.optimizer_status.stop_reason || "The optimizer stopped before producing a patch.";
 
-  // Suspiciously-perfect guard: score >= 95% or fewer than 20 cases
-  const isSuspiciouslyPerfect = passRate >= 0.95 || evalCaseCount < 20;
+  const isSuspiciouslyPerfect = passRate >= 0.95;
+  const isSmallEvalSet = evalCaseCount < 20;
+  const hasOutOfScopeCases =
+    scorecard.eval_set_summary.type_distribution.out_of_scope > 0;
 
   const filteredFailures = failures.filter((f) => {
     const matchesCat = filterCategory === "all" || f.category === filterCategory;
@@ -407,6 +409,9 @@ export default function Verdict() {
               .join(", ") || "type breakdown unavailable"}
             ); {totalCases} judgeable.
             {" "}Judge agreement (Pearson r): {lastIter?.judge_agreement.toFixed(3) ?? "unavailable"}.
+            {hasOutOfScopeCases && (
+              <span> Not reliable: refusal cases skip the rubric.</span>
+            )}
           </div>
           {scorecard.eval_stats.warning && (
             <p role="status" className="border-2 border-ink p-3 font-mono text-12 text-ink">
@@ -438,6 +443,12 @@ export default function Verdict() {
           </span>
         </div>
       )}
+      {isSmallEvalSet && (
+        <div role="status" className="border-2 border-ink bg-paper p-4 font-mono text-13 text-ink">
+          <span className="font-bold uppercase tracking-widest">Eval Set Small</span>
+          <span className="block mt-1">Only {evalCaseCount} evaluation cases; interpret results cautiously.</span>
+        </div>
+      )}
 
       {/* Failure Ledger Section */}
       <div className="flex flex-col gap-6">
@@ -447,7 +458,7 @@ export default function Verdict() {
               Failure Ledger ({failingCases} of {totalCases} Cases)
             </h2>
             <p className="text-13 font-mono text-ink-soft">
-              Categorized failure analysis directly from judge evaluations.
+              Failure categories from the optimizer classification recorded for this run.
             </p>
           </div>
 
@@ -468,9 +479,11 @@ export default function Verdict() {
             >
               <option value="all">All Categories</option>
               <option value="retrieval_miss">Retrieval Miss</option>
-              <option value="tool_error">Tool Error</option>
-              <option value="wrong_refusal">Wrong Refusal</option>
+              <option value="prompt_defect">Prompt Defect</option>
               <option value="hallucination">Hallucination</option>
+              <option value="wrong_refusal">Wrong Refusal</option>
+              <option value="tool_error">Tool Error</option>
+              <option value="other">Other</option>
             </select>
           </div>
         </div>

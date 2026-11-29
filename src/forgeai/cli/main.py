@@ -319,6 +319,8 @@ def build(
                 "provider": settings.llm_provider,
                 "profile": selected_profile.name,
                 "cache_enabled": not no_cache,
+                "review_requirements": not auto,
+                "auto_mode": auto,
             },
             indent=2,
         ),

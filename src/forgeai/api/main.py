@@ -82,6 +82,7 @@ _ACTIVE_STREAMS: dict[str, asyncio.Queue[dict[str, Any]]] = {}
 _ACTIVE_TASKS: dict[str, asyncio.Task[None]] = {}
 _CHAT_RUNNERS: dict[str, ChatRunner] = {}
 _CHAT_SESSIONS: dict[str, list[dict[str, Any]]] = {}
+RUN_STALE_AFTER_SECONDS = 300
 
 
 class ChatRequest(BaseModel):
@@ -106,6 +107,93 @@ def _configured_budget(config: dict[str, Any], settings: Settings) -> int:
     if isinstance(budget, int) and not isinstance(budget, bool) and budget >= 1000:
         return budget
     return settings.default_token_budget
+
+
+def _run_has_stale_activity(run_id: str, run_dir: Path) -> bool:
+    task = _ACTIVE_TASKS.get(run_id)
+    if task is not None and not task.done():
+        return False
+
+    trace_path = run_dir / "trace.jsonl"
+    activity_path = trace_path if trace_path.exists() else run_dir / "run_state.json"
+    try:
+        last_activity = activity_path.stat().st_mtime
+    except OSError:
+        return False
+    return time.time() - last_activity > RUN_STALE_AFTER_SECONDS
+
+
+def _optimizer_failure_categories(run_dir: Path) -> dict[str, str]:
+    path = run_dir / "optimizer_changelog.json"
+    if not path.exists():
+        return {}
+    try:
+        changes = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        log.warning("Invalid optimizer changelog for %s", run_dir.name)
+        return {}
+    if not isinstance(changes, list):
+        return {}
+
+    valid_categories = {
+        "retrieval_miss",
+        "prompt_defect",
+        "hallucination",
+        "wrong_refusal",
+        "tool_error",
+        "other",
+    }
+    categories_by_case: dict[str, str] = {}
+    operation_categories = {
+        "set_top_k": "retrieval_miss",
+        "set_chunk_size": "hallucination",
+        "tighten_refusal_policy": "wrong_refusal",
+    }
+    for change in changes:
+        if not isinstance(change, dict):
+            continue
+        category_counts = change.get("per_category_failures")
+        categories = (
+            [key for key, count in category_counts.items() if key in valid_categories and count]
+            if isinstance(category_counts, dict)
+            else []
+        )
+        patches = change.get("patches")
+        patch_targets: set[str] = set()
+        if isinstance(patches, list):
+            for patch in patches:
+                if not isinstance(patch, dict):
+                    continue
+                targets = patch.get("targets_failure_ids")
+                if not isinstance(targets, list):
+                    continue
+                targets = [case_id for case_id in targets if isinstance(case_id, str)]
+                patch_targets.update(targets)
+                category = operation_categories.get(patch.get("op"))
+                if category is None:
+                    rationale = patch.get("rationale", "")
+                    if isinstance(rationale, str):
+                        category = next(
+                            (item for item in categories if item.replace("_", " ") in rationale.lower()),
+                            None,
+                        )
+                if category is None and len(categories) == 1:
+                    category = categories[0]
+                if category:
+                    for case_id in targets:
+                        categories_by_case[case_id] = category
+
+        if len(categories) == 1:
+            category = categories[0]
+            remaining_ids = set(change.get("failure_ids_addressed", []))
+            skipped = change.get("failure_ids_skipped")
+            if isinstance(skipped, dict):
+                remaining_ids.update(skipped)
+            for case_id in remaining_ids - patch_targets:
+                if isinstance(case_id, str):
+                    categories_by_case[case_id] = category
+
+    return categories_by_case
 
 
 def _get_queue(run_id: str) -> asyncio.Queue[dict[str, Any]]:
@@ -325,6 +413,7 @@ async def create_run(
                 "budget_tokens": selected_budget,
                 "max_rounds": selected_rounds,
                 "review_requirements": review_requirements,
+                "auto_mode": False,
             },
             indent=2,
         ),
@@ -735,6 +824,9 @@ async def get_run(run_id: str) -> dict[str, Any]:
 
     raw_stages: list[dict[str, Any]] = state.get("stages", [])
     status = state.get("status", "queued")
+    if status == "running" and _run_has_stale_activity(run_id, run_dir):
+        status = "interrupted"
+        state = {**state, "status": status, "interrupted": True}
     failed_stage = state.get("failed_stage")
     failed_reason_code = state.get("failed_reason_code")
     failed_reason = state.get("failed_reason")
@@ -809,6 +901,7 @@ async def get_run(run_id: str) -> dict[str, Any]:
         "budget_tokens": _configured_budget(config, settings),
         "max_rounds": config.get("max_rounds", settings.max_optimizer_iterations),
         "review_requirements": config.get("review_requirements", False) is True,
+        "auto_mode": config.get("auto_mode", False) is True,
         "intake_source": (
             intake_source
             if isinstance(intake_source, str) and intake_source in {"user", "auto_default"}
@@ -1091,6 +1184,7 @@ async def get_scorecard(run_id: str) -> dict[str, Any]:
             "type_distribution": type_distribution,
         }
         case_results = []
+        optimizer_categories = _optimizer_failure_categories(run_dir)
         for result in judge_report.get("cases", []):
             if not isinstance(result, dict):
                 continue
@@ -1099,6 +1193,9 @@ async def get_scorecard(run_id: str) -> dict[str, Any]:
             case_results.append(
                 {
                     **result,
+                    "failure_category": optimizer_categories.get(
+                        result.get("case_id"), result.get("failure_category", "other")
+                    ),
                     "question": eval_case.get("question", result.get("question", "")),
                     "expected_facts": eval_case.get("key_facts", []),
                     "source_doc": eval_case.get("source_doc", ""),

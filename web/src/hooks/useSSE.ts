@@ -55,96 +55,8 @@ const INITIAL_STAGES: StageBlock[] = [
   { id: "optimizer", label: "Judge & Optimizer", status: "pending" },
 ];
 
-const STAGE_PROGRESS_EVENTS = new Set(["stage_started", "stage_done", "stage_skipped"]);
-
 function stageIndex(stage: string): number {
   return INITIAL_STAGES.findIndex((item) => item.id === stage);
-}
-
-function traceEventDetails(value: unknown): {
-  event: string;
-  stage: string;
-  data: EventData;
-} | null {
-  if (!isEventData(value)) return null;
-  const data = isEventData(value.data) ? value.data : value;
-  const event = typeof value.event === "string" ? value.event : "";
-  const stage =
-    typeof data.stage === "string"
-      ? data.stage
-      : typeof data.stage_id === "string"
-        ? data.stage_id
-        : "";
-  return event && stage ? { event, stage, data } : null;
-}
-
-function latestStageFailure(
-  events: unknown[],
-  runStatus: string,
-  failedStage: string | null,
-  failedReason: string | null,
-  stages: StageBlock[],
-): { stage: string; alert: AlertState } | null {
-  const allStagesComplete =
-    stages.length > 0 &&
-    stages.every((stage) => ["done", "degraded", "skipped"].includes(stage.status));
-  if (
-    runStatus === "completed" ||
-    runStatus === "completed_with_warnings" ||
-    allStagesComplete
-  ) {
-    return null;
-  }
-
-  let failure: { stage: string; message: string } | null = null;
-  let failureCleared = false;
-  for (const value of events) {
-    const details = traceEventDetails(value);
-    if (!details) continue;
-    if (details.event === "stage_failed") {
-      failure = {
-        stage: details.stage,
-        message:
-          typeof details.data.error === "string" && details.data.error.trim()
-            ? details.data.error
-            : "",
-      };
-      failureCleared = false;
-    } else if (STAGE_PROGRESS_EVENTS.has(details.event)) {
-      const progressAfterFailure = (stage: string) =>
-        details.stage === stage ||
-        (stageIndex(details.stage) > stageIndex(stage) && stageIndex(stage) >= 0);
-      if (failure && progressAfterFailure(failure.stage)) {
-        failure = null;
-        failureCleared = true;
-      } else if (!failure && failedStage && progressAfterFailure(failedStage)) {
-        failureCleared = true;
-      }
-    }
-  }
-
-  if (failure && (!failedStage || runStatus !== "failed" || failure.stage === failedStage)) {
-    return {
-      stage: failure.stage,
-      alert: {
-        level: "error",
-        title: `Stage ${failure.stage} Failed`,
-        message: failure.message || failedReason || "Stage execution encountered an unhandled error.",
-      },
-    };
-  }
-
-  if (runStatus === "failed" && failedStage && !failureCleared) {
-    return {
-      stage: failedStage,
-      alert: {
-        level: "error",
-        title: `Stage ${failedStage} Failed`,
-        message: failedReason || "Stage execution encountered an unhandled error.",
-      },
-    };
-  }
-  return null;
 }
 
 export function useSSE(runId: string | null) {
@@ -172,24 +84,23 @@ export function useSSE(runId: string | null) {
   const [failedReason, setFailedReason] = useState<string | null>(null);
   const [agentName, setAgentName] = useState<string | null>(null);
   const [reviewRequirements, setReviewRequirements] = useState<boolean | null>(null);
+  const [autoMode, setAutoMode] = useState<boolean>(false);
   const [intakeSource, setIntakeSource] = useState<string | null>(null);
   const [intakeQuestionCount, setIntakeQuestionCount] = useState<number | null>(null);
   const [intakeQuestions, setIntakeQuestions] = useState<IntakeQuestion[]>([]);
   const [intakeAnswers, setIntakeAnswers] = useState<Record<string, string>>({});
   const eventSourceRef = useRef<EventSource | null>(null);
-  const liveStageEventsRef = useRef<unknown[]>([]);
+  const liveFailureRef = useRef<{
+    stage: string;
+    alert: AlertState;
+  } | null>(null);
 
   useEffect(() => {
     if (!runId) return;
 
-    liveStageEventsRef.current = [];
     setMeter((previous) => ({ ...previous, tokensBudget: null }));
     const es = new EventSource(`${API_BASE}/runs/${runId}/events`);
     eventSourceRef.current = es;
-
-    es.onopen = () => {
-      setConnected(true);
-    };
 
     es.onerror = () => {
       setConnected(false);
@@ -207,6 +118,7 @@ export function useSSE(runId: string | null) {
     };
 
     let syncVersion = 0;
+    let terminalStatus = false;
     const syncRunState = async () => {
       const version = ++syncVersion;
       const response = await fetch(`${API_BASE}/runs/${runId}`);
@@ -223,41 +135,23 @@ export function useSSE(runId: string | null) {
       if (typeof budgetTokens === "number" && budgetTokens > 0) {
         setMeter((previous) => ({ ...previous, tokensBudget: budgetTokens }));
       }
-      const traceResponse = await fetch(`${API_BASE}/runs/${runId}/trace`);
-      let traceEvents: unknown[] = [];
-      if (traceResponse.ok) {
-        const tracePayload: unknown = await traceResponse.json();
-        traceEvents = Array.isArray(tracePayload) ? tracePayload : [];
-      } else {
-        console.warn(`Could not load persisted run events (${traceResponse.status}).`);
-      }
       if (version !== syncVersion) return;
 
-      const persistedEventIds = new Set(
-        traceEvents
-          .filter(isEventData)
-          .map((event) => event.id)
-          .filter((id): id is string => typeof id === "string" && id.length > 0),
-      );
-      const orderedEvents = [
-        ...traceEvents,
-        ...liveStageEventsRef.current.filter((event) => {
-          if (!isEventData(event) || typeof event.id !== "string" || !event.id) return true;
-          return !persistedEventIds.has(event.id);
-        }),
-      ];
+      terminalStatus = [
+        "completed",
+        "completed_with_warnings",
+        "failed",
+        "cancelled",
+        "interrupted",
+      ].includes(status);
       setRunStatus(status);
       setFailed(status === "failed");
       setCompleted(status === "completed" || status === "completed_with_warnings");
-      setFailedStage(failedStageValue);
-      setFailedReasonCode(
-        typeof payload.failed_reason_code === "string" ? payload.failed_reason_code : null,
-      );
-      setFailedReason(failedReasonValue);
       setAgentName(typeof payload.agent_name === "string" ? payload.agent_name : null);
       setReviewRequirements(
         typeof payload.review_requirements === "boolean" ? payload.review_requirements : null,
       );
+      setAutoMode(payload.auto_mode === true);
       setIntakeSource(
         typeof payload.intake_source === "string" ? payload.intake_source : null,
       );
@@ -289,12 +183,13 @@ export function useSSE(runId: string | null) {
         : Array.isArray(runState.stages)
           ? runState.stages
           : [];
-      const currentStage =
-        typeof runState.current_stage === "string"
+      const currentStage = status === "running" || status === "paused"
+        ? typeof runState.current_stage === "string"
           ? runState.current_stage
           : typeof payload.current_stage === "string"
             ? payload.current_stage
-            : null;
+            : null
+        : null;
       const currentStageId =
         currentStage && stageIndex(currentStage) >= 0
           ? currentStage
@@ -306,42 +201,84 @@ export function useSSE(runId: string | null) {
                   (item.status === "running" || item.status === "current"),
               ),
             )?.id;
+      const failedStageState = rawStages.find(
+        (item): item is EventData =>
+          isEventData(item) &&
+          item.status === "failed" &&
+          (!failedStageValue || item.name === failedStageValue),
+      );
+      const currentFailureStage =
+        typeof failedStageState?.name === "string" ? failedStageState.name : null;
+      const persistedFailedStage =
+        status === "failed"
+          ? currentFailureStage || failedStageValue
+          : null;
+      setFailedStage(persistedFailedStage);
+      setFailedReasonCode(
+        currentFailureStage && typeof failedStageState?.error_code === "string"
+          ? failedStageState.error_code
+          : status === "failed"
+            ? typeof payload.failed_reason_code === "string"
+              ? payload.failed_reason_code
+              : null
+            : null,
+      );
+      setFailedReason(
+        currentFailureStage && typeof failedStageState?.error === "string"
+          ? failedStageState.error
+          : typeof failedReasonValue === "string"
+            ? failedReasonValue
+            : null,
+      );
       const nextStages = INITIAL_STAGES.map((stage) => {
         const matched = rawStages.find(
           (item): item is EventData => isEventData(item) && item.name === stage.id,
         );
         const serverStatus = matched?.status;
         const statusFromServer =
-          serverStatus === "running"
-            ? "current"
+          serverStatus === "running" || serverStatus === "current"
+            ? status === "running" || status === "paused"
+              ? "current"
+              : "pending"
             : isStageStatus(serverStatus)
               ? serverStatus
-              : null;
-        const nextStatus =
-          currentStageId === stage.id && (status === "running" || status === "paused")
-            ? "current"
-            : currentStageId && statusFromServer === "current"
-              ? stageIndex(stage.id) < stageIndex(currentStageId)
-                ? "done"
-                : "pending"
-              : statusFromServer ?? "pending";
+              : stage.id === currentStageId
+                ? "current"
+                : null;
         const reason =
           typeof matched?.degradation_reason === "string"
             ? matched.degradation_reason
             : typeof matched?.error === "string"
               ? matched.error
               : undefined;
-        return { ...stage, status: nextStatus, reason };
+        return { ...stage, status: statusFromServer ?? "pending", reason };
       });
       setStages(nextStages);
       setStageFailure(
-        latestStageFailure(
-          orderedEvents,
-          status,
-          failedStageValue,
-          failedReasonValue,
-          nextStages,
-        ),
+        liveFailureRef.current
+          ? liveFailureRef.current
+          : currentFailureStage && failedStageState
+          ? {
+              stage: currentFailureStage,
+              alert: {
+                level: "error",
+                title: `Stage ${currentFailureStage} Failed`,
+                message:
+                  typeof failedStageState.error === "string" && failedStageState.error.trim()
+                    ? failedStageState.error
+                    : failedReasonValue || "Stage execution encountered an unhandled error.",
+              },
+            }
+          : status === "failed" && persistedFailedStage
+            ? {
+                stage: persistedFailedStage,
+                alert: {
+                  level: "error",
+                  title: `Stage ${persistedFailedStage} Failed`,
+                  message: failedReasonValue || "Stage execution encountered an unhandled error.",
+                },
+              }
+            : null,
       );
     };
 
@@ -355,83 +292,45 @@ export function useSSE(runId: string | null) {
       });
     };
 
-    const handleStageProgress = (eventName: string) => (e: MessageEvent) => {
+    es.onopen = () => {
+      setConnected(true);
+      refreshCanonicalState();
+    };
+
+    const statusTimer = window.setInterval(() => {
+      if (!terminalStatus) refreshCanonicalState();
+    }, 2000);
+
+    const handleStageProgress = () => {
+      liveFailureRef.current = null;
+      refreshCanonicalState();
+    };
+
+    es.addEventListener("stage_started", handleStageProgress);
+    es.addEventListener("stage_done", handleStageProgress);
+    es.addEventListener("stage_skipped", handleStageProgress);
+
+    // Stage Failed event from Orchestrator
+    es.addEventListener("stage_failed", (e: MessageEvent) => {
       const data = parseData(e);
       const stage =
         typeof data.stage === "string"
           ? data.stage
           : typeof data.stage_id === "string"
             ? data.stage_id
-            : "";
-      liveStageEventsRef.current = [
-        ...liveStageEventsRef.current,
-        { id: e.lastEventId, event: eventName, data },
-      ];
-      const progressStatus =
-        eventName === "stage_started"
-          ? "current"
-          : eventName === "stage_done"
-            ? data.degradation_reason
-              ? "degraded"
-              : "done"
-            : "skipped";
-      if (stageIndex(stage) >= 0) {
-        setStages((previous) =>
-          previous.map((item) => {
-            if (item.id === stage) return { ...item, status: progressStatus };
-            if (eventName !== "stage_started") return item;
-            if (item.status === "current") {
-              return {
-                ...item,
-                status: stageIndex(item.id) < stageIndex(stage) ? "done" : "pending",
-              };
-            }
-            if (stageIndex(item.id) > stageIndex(stage)) return { ...item, status: "pending" };
-            return item;
-          }),
-        );
-      }
-      setStageFailure((previous) => {
-        if (
-          !previous ||
-          (stage !== previous.stage &&
-            !(stageIndex(stage) > stageIndex(previous.stage) && stageIndex(previous.stage) >= 0))
-        ) {
-          return previous;
-        }
-        return null;
-      });
-      refreshCanonicalState();
-    };
-
-    es.addEventListener("stage_started", handleStageProgress("stage_started"));
-    es.addEventListener("stage_done", handleStageProgress("stage_done"));
-    es.addEventListener("stage_skipped", handleStageProgress("stage_skipped"));
-
-    // Stage Failed event from Orchestrator
-    es.addEventListener("stage_failed", (e: MessageEvent) => {
-      const data = parseData(e);
-      const stageKey =
-        typeof data.stage === "string"
-          ? data.stage
-          : typeof data.stage_id === "string"
-            ? data.stage_id
             : "unknown";
-      liveStageEventsRef.current = [
-        ...liveStageEventsRef.current,
-        { id: e.lastEventId, event: "stage_failed", data },
-      ];
-      setStageFailure({
-        stage: stageKey,
+      liveFailureRef.current = {
+        stage,
         alert: {
           level: "error",
-          title: `Stage ${stageKey} Failed`,
+          title: `Stage ${stage} Failed`,
           message:
             typeof data.error === "string" && data.error.trim()
               ? data.error
               : "Stage execution encountered an unhandled error.",
         },
-      });
+      };
+      setStageFailure(liveFailureRef.current);
       refreshCanonicalState();
     });
 
@@ -521,6 +420,7 @@ export function useSSE(runId: string | null) {
     es.addEventListener("complete", handleFinished);
 
     return () => {
+      window.clearInterval(statusTimer);
       es.close();
     };
   }, [runId]);
@@ -539,6 +439,7 @@ export function useSSE(runId: string | null) {
     failedReason,
     agentName,
     reviewRequirements,
+    autoMode,
     intakeSource,
     intakeQuestionCount,
     intakeQuestions,

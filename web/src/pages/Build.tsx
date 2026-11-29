@@ -130,6 +130,7 @@ export default function Build() {
     failedReason,
     agentName,
     reviewRequirements,
+    autoMode,
     intakeSource,
     intakeQuestionCount,
     intakeQuestions,
@@ -210,7 +211,9 @@ export default function Build() {
     };
   const activeStageIdx = Math.max(1, safeStages.findIndex((s) => s.id === activeStage.id) + 1);
   const intakeNote =
-    intakeSource === "auto_default"
+    autoMode
+      ? "Auto mode: no questions asked."
+      : intakeSource === "auto_default"
       ? intakeQuestionCount === 0
         ? "No clarifying questions needed."
         : intakeQuestionCount !== null
@@ -342,10 +345,12 @@ export default function Build() {
                 : interrupted
                   ? "Build Interrupted"
                   : completed
-                    ? "Complete"
+                  ? runStatus === "completed_with_warnings"
+                    ? "Build complete (with warnings)"
+                    : "Build complete"
                     : `Stage 0${activeStageIdx}: ${activeStage.label}`}
           </h1>
-          {failed && (
+          {failed && failedStage && (
             <div className="mt-2 p-3 border-2 border-red-600 bg-red-50 text-red-900 font-mono text-12 max-w-2xl">
               <span className="font-bold uppercase tracking-wider block mb-1">
                 Failure in stage: {failedStage || "unknown"}
@@ -603,7 +608,7 @@ export default function Build() {
               Requirements Checkpoint
             </span>
             <p className="font-mono text-11 text-ink-soft">
-              {reviewRequirements === false
+              {reviewRequirements !== true
                 ? "Human review off, checkpoint skipped."
                 : reqApproved
                 ? "✓ Requirements approved by human reviewer."

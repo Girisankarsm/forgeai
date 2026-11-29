@@ -29,6 +29,7 @@ interface OptimizerDiffEntry {
   failuresTargeted: string[];
   scoreBefore: number;
   scoreAfter: number;
+  hasPatch: boolean;
   kept: boolean;
   rollbackReason?: string;
   diffLines: DiffLine[];
@@ -74,26 +75,46 @@ export default function Diffs() {
         const formatted: OptimizerDiffEntry[] = jsonArray(data).flatMap((raw, idx) => {
           if (!isJsonObject(raw)) return [];
           const patches = jsonArray(raw.patches);
-          const patch = patches.length > 0 && isJsonObject(patches[0]) ? patches[0] : {};
+          const patch = patches.find(isJsonObject) ?? {};
+          const hasPatch = Object.keys(patch).length > 0;
           const failuresTargeted = jsonArray(raw.failure_ids_addressed).filter(
             (failureId): failureId is string => typeof failureId === "string",
           );
           const iteration = jsonNumber(raw.iteration, idx + 1);
-          const path = jsonString(patch.path, "definition");
+          const path = jsonString(patch.path, hasPatch ? "definition" : "");
+          const before = typeof patch.before === "string" ? patch.before : null;
+          const after = typeof patch.after === "string" ? patch.after : null;
+          const diffLines: DiffLine[] = !hasPatch
+            ? [{ type: "unchanged", content: "No patch available for this iteration." }]
+            : before !== null && after !== null
+              ? [
+                  ...before.split("\n").map((content) => ({ type: "removed" as const, content })),
+                  ...after.split("\n").map((content) => ({ type: "added" as const, content })),
+                ]
+              : [
+                  {
+                    type: "added",
+                    content: `${path}: ${JSON.stringify(patch.value)}`,
+                  },
+                ];
           return {
             id: `diff-${idx + 1}`,
             iteration,
-            operation: jsonString(patch.op, "patch"),
+            operation: jsonString(patch.op, hasPatch ? "patch" : "no patch"),
             path,
-            reason: jsonString(patch.rationale, "Automated optimizer patch"),
+            reason: jsonString(
+              patch.rationale,
+              hasPatch ? "Automated optimizer patch" : "No patch was available for this iteration.",
+            ),
             failuresTargeted,
             scoreBefore: jsonNumber(raw.score_before),
             scoreAfter: jsonNumber(raw.score_after),
-            kept: jsonBoolean(raw.kept, true),
+            hasPatch,
+            kept: jsonBoolean(raw.kept, false),
             rollbackReason: jsonString(raw.rollback_reason) || undefined,
             diffLines: [
               { type: "unchanged", content: `// Iteration ${iteration}` },
-              { type: "added", content: `+ ${path}: ${JSON.stringify(patch.value)}` },
+              ...diffLines,
             ],
           };
         });
@@ -244,9 +265,20 @@ export default function Diffs() {
               >
                 <div className="flex items-center justify-between w-full">
                   <span className="font-bold">Iteration {diff.iteration}</span>
-                  <Tag label={diff.kept ? "KEPT" : "ROLLED BACK"} variant={diff.kept ? "default" : "outline"} />
+                  <Tag
+                    label={
+                      !diff.hasPatch ? "NO PATCH" : diff.kept ? "KEPT" : "ROLLED BACK"
+                    }
+                    variant={diff.kept ? "default" : "outline"}
+                  />
                 </div>
-                <span className="text-12 font-mono text-ink-soft">{diff.operation}</span>
+                <span
+                  className={`text-12 font-mono ${
+                    diff.id === activeDiff.id ? "text-paper" : "text-ink-soft"
+                  }`}
+                >
+                  {diff.operation}
+                </span>
               </LedgerRow>
             ))}
           </div>
