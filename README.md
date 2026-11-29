@@ -20,6 +20,12 @@ Builder model: `llama3.1:8b`. Judge model: `qwen2.5:7b` (a different family, to 
 
 Intake (requirements, at most 5 questions, or `--auto` with recorded assumptions) -> Groundability guard -> Agent generator (with a deterministic tool validator) -> Eval generator (quality gates) -> Judge (deterministic checks first, LLM second) -> Critic-optimizer (typed patches, rollback, at most 3 iterations) -> Report. Every stage persists its output, and a run can be resumed.
 
+## Requirement 1: Intake interviewer
+
+The CLI and web UI ask at most 5 clarifying questions.
+The two committed demo builds used `--auto` for unattended operation.
+See [docs/INTAKE_DEMO.md](docs/INTAKE_DEMO.md) for the interactive intake demo and final requirements.
+
 ## Demo A: HR policy assistant (3 PDFs)
 
 Run: `runs_final/demo_a_hr` (run id `run_1795956732_fb7b4c`).
