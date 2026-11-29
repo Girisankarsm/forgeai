@@ -191,21 +191,6 @@ def _normalize_questions(
     raw_questions = payload.get("questions")
     if not isinstance(raw_questions, list):
         return [], None
-    questions: list[IntakeQuestion] = []
-    for index, raw_question in enumerate(raw_questions, 1):
-        if not isinstance(raw_question, dict):
-            continue
-        try:
-            question = IntakeQuestion.model_validate(
-                {
-                    **raw_question,
-                    "id": raw_question.get("id") or f"q{index}",
-                }
-            )
-        except ValidationError:
-            continue
-        if question.question.strip():
-            questions.append(question)
     legacy = (
         payload
         if all(
@@ -220,6 +205,27 @@ def _normalize_questions(
         )
         else None
     )
+    questions: list[IntakeQuestion] = []
+    for index, raw_question in enumerate(raw_questions, 1):
+        if not isinstance(raw_question, dict):
+            continue
+        question_data = dict(raw_question)
+        if legacy is not None:
+            question_data.setdefault("why", "Clarifies an intake requirement.")
+            question_data.setdefault("default", question_data.get("default_assumption", ""))
+        try:
+            question = IntakeQuestion.model_validate(
+                {
+                    **question_data,
+                    "id": question_data.get("id") or f"q{index}",
+                }
+            )
+        except ValidationError:
+            continue
+        if question.question.strip():
+            if legacy is None and (not question.why.strip() or not question.default.strip()):
+                continue
+            questions.append(question)
     return questions[:MAX_QUESTIONS], legacy
 
 
@@ -243,13 +249,14 @@ async def _generate_questions(
         "that does not appear covered by the documents. For an uncovered topic, ask whether "
         "the agent should refuse it, quote the topic in the question/why, and use an id "
         "starting with uncovered_. Do not ask generic questions or repeat information "
-        "already provided. Every question needs a useful default.\n\n"
+        "already provided. For each question, state the concrete gap in why and provide a "
+        "useful default. If no concrete gap remains, return an empty list.\n\n"
         f"Brief:\n{brief}\n\nDocument summary:\n{docs_summary}"
     )
     messages = [Message(role="user", content=prompt)]
     config = settings.role_config("builder")
     last_error = ""
-    for attempt in range(2):
+    for _attempt in range(2):
         try:
             response = await traced_complete(
                 client,
@@ -263,10 +270,8 @@ async def _generate_questions(
                 response_format=IntakeQuestionsOutput,
             )
         except Exception as exc:
-            last_error = str(exc)
-            if attempt == 0:
-                continue
-            raise RuntimeError(f"Intake failed: question generation failed: {last_error}") from exc
+            log.warning("Intake question generation failed; proceeding without questions: %s", exc)
+            return [], None
 
         payload = _decode_json(response.content)
         if payload is not None and isinstance(payload.get("questions"), list):

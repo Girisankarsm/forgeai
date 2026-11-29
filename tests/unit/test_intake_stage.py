@@ -269,6 +269,46 @@ async def test_bad_question_json_returns_no_questions():
 
 
 @pytest.mark.asyncio
+async def test_question_generation_error_returns_no_questions():
+    class BrokenLLM(FakeLLMClient):
+        async def complete(self, *args, **kwargs):
+            raise RuntimeError("model unavailable")
+
+    questions = await generate_questions(
+        "A policy assistant.",
+        "File: policy.md\n# Staff Policies\nLeave and conduct rules.",
+        client=BrokenLLM(),
+        settings=Settings(),
+    )
+
+    assert questions == []
+
+
+@pytest.mark.asyncio
+async def test_questions_without_why_or_default_are_not_asked():
+    fake = FakeLLMClient()
+    fake.enqueue_json(
+        {
+            "questions": [
+                {
+                    "id": "q1",
+                    "question": "Is there any specific topic you would like to cover?",
+                }
+            ]
+        }
+    )
+
+    questions = await generate_questions(
+        "A clearly scoped assistant for staff policies.",
+        "File: policy.md\n# Staff Policies\nLeave and conduct rules.",
+        client=fake,
+        settings=Settings(),
+    )
+
+    assert questions == []
+
+
+@pytest.mark.asyncio
 async def test_interactive_answers_are_stored_as_user(tmp_path: Path, monkeypatch):
     from forgeai.orchestrator.orchestrator import _prompt_intake_questions
 
