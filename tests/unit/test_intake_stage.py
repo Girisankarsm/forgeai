@@ -52,8 +52,13 @@ async def test_intake_stage_auto_mode(tmp_path: Path):
             "inferred_scope": "Customer assistance for product inquiries",
             "inferred_audience": "Technical engineers",
             "inferred_tone": "Precise and direct",
-            "candidate_must_answer": ["Product specifications", "Installation"],
-            "candidate_must_refuse": ["Refund processing"],
+            "candidate_must_answer": [
+                "Product specifications",
+                "Installation",
+                "out-of-scope inquiries",
+                "anything the policies don't cover",
+            ],
+            "candidate_must_refuse": ["Refund processing", "out-of-scope inquiries"],
         }
     )
 
@@ -77,6 +82,9 @@ async def test_intake_stage_auto_mode(tmp_path: Path):
     assert isinstance(out.requirements, Requirements)
     assert out.requirements.scope == "Customer assistance for product inquiries"
     assert "Product specifications" in out.requirements.must_answer_topics
+    assert "out-of-scope inquiries" not in out.requirements.must_answer_topics
+    assert "anything the policies don't cover" not in out.requirements.must_answer_topics
+    assert out.requirements.must_refuse_topics == ["Refund processing"]
     assert len(out.assumptions_applied) == 2
     assert "Technical engineers" in out.assumptions_applied[0]
 

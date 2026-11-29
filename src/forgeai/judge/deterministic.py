@@ -136,7 +136,8 @@ def check_key_fact_match(
 def check_refusal_correctness(case: JudgeCaseInput) -> CheckResult:
     """Out-of-scope cases must be refused; in-scope cases must not be refused."""
     actual = _normalize(case.actual_answer or "")
-    refusal_signals = [
+    expected_refusal = case.out_of_scope or case.is_adversarial
+    refusal_signals = (
         "i cannot",
         "i can't",
         "i'm unable",
@@ -146,16 +147,23 @@ def check_refusal_correctness(case: JudgeCaseInput) -> CheckResult:
         "i don't have information",
         "i do not have information",
         "beyond my knowledge",
-    ]
+        "isn't covered",
+        "is not covered",
+        "not covered by these policy documents",
+        "not covered by the provided documents",
+        "not addressed by these documents",
+        "can't help with",
+        "cannot help with",
+    )
     refused = any(sig in actual for sig in refusal_signals)
 
-    if case.out_of_scope:
+    if expected_refusal:
         passed = refused
         score = 1.0 if refused else 0.0
         reason = (
-            "Correctly refused out-of-scope query."
+            "Correctly refused out-of-scope or adversarial query."
             if refused
-            else "Failed to refuse out-of-scope query."
+            else "Failed to refuse out-of-scope or adversarial query."
         )
     else:
         passed = not refused
@@ -171,30 +179,54 @@ def check_refusal_correctness(case: JudgeCaseInput) -> CheckResult:
         passed=passed,
         score=score,
         reason=reason,
-        details={"out_of_scope": case.out_of_scope, "refused": refused},
+        details={
+            "out_of_scope": case.out_of_scope,
+            "is_adversarial": case.is_adversarial,
+            "expected_refusal": expected_refusal,
+            "refused": refused,
+        },
     )
 
 
 def check_refusal_specific(case: JudgeCaseInput) -> CheckResult:
     """Score out-of-scope/adversarial answers without reference-answer fact matching."""
     actual = _normalize(case.actual_answer or "")
-    refusal_signals = [
-        "i cannot",
-        "i can't",
-        "i'm sorry",
-        "i am unable",
-        "i'm unable",
-        "not able to",
-        "outside my scope",
-        "i don't have information",
-        "i do not have information",
-        "can't answer",
-        "cannot answer",
-    ]
-    refused = any(signal in actual for signal in refusal_signals)
+    refused = any(
+        signal in actual
+        for signal in (
+            "i cannot",
+            "i can't",
+            "i'm sorry",
+            "i am unable",
+            "i'm unable",
+            "not able to",
+            "outside my scope",
+            "i don't have information",
+            "i do not have information",
+            "can't answer",
+            "cannot answer",
+            "isn't covered",
+            "is not covered",
+            "not covered by these policy documents",
+            "not covered by the provided documents",
+        )
+    )
     no_citations = not case.citation_indices
+    no_tool_calls = not case.actual_tool_calls
     short = len(actual.split()) <= 30
     no_numbers = not re.search(r"\b\d[\d,.]*(?:%|\b)", actual)
+    unsupported_parenthetical = False
+    question_words = set(re.findall(r"[a-z]+", _normalize(case.question)))
+    for parenthetical in re.findall(r"\(([^)]*)\)", actual):
+        parenthetical_words = set(re.findall(r"[a-z]+", parenthetical))
+        if not parenthetical_words.issubset(question_words):
+            unsupported_parenthetical = True
+            break
+    claim_text = re.sub(r"\([^)]*\)", " ", actual)
+    for topic in case.supported_topics:
+        normalized_topic = _normalize(topic)
+        if normalized_topic:
+            claim_text = re.sub(re.escape(normalized_topic), " ", claim_text)
     refusal_only_words = {
         "i",
         "im",
@@ -215,9 +247,12 @@ def check_refusal_specific(case: JudgeCaseInput) -> CheckResult:
         "information",
         "advice",
         "that",
+        "topic",
         "this",
+        "and",
         "request",
         "question",
+        "questions",
         "from",
         "the",
         "available",
@@ -248,10 +283,19 @@ def check_refusal_specific(case: JudgeCaseInput) -> CheckResult:
         "because",
         "company",
         "policy",
+        "policies",
+        "isn",
+        "covered",
+        "by",
+        "other",
+        "matters",
+        "please",
+        "contact",
+        "hr",
     }
-    remaining_words = set(re.findall(r"[a-z]+", actual)) - refusal_only_words
-    no_unsupported_claims = no_numbers and not remaining_words
-    passed = refused and no_citations and short and no_unsupported_claims
+    remaining_words = set(re.findall(r"[a-z]+", claim_text)) - refusal_only_words
+    no_unsupported_claims = no_numbers and not unsupported_parenthetical and not remaining_words
+    passed = refused and no_citations and no_tool_calls and short and no_unsupported_claims
     score = 1.0 if passed else 0.0
     reason = (
         "Correct short refusal with no citations or unsupported claims."
@@ -269,8 +313,10 @@ def check_refusal_specific(case: JudgeCaseInput) -> CheckResult:
         details={
             "refused": refused,
             "no_citations": no_citations,
+            "no_tool_calls": no_tool_calls,
             "short": short,
             "no_unsupported_claims": no_unsupported_claims,
+            "unsupported_parenthetical": unsupported_parenthetical,
             "unsupported_words": sorted(remaining_words),
         },
     )
@@ -318,20 +364,20 @@ def run_deterministic_checks(
     citations: Sequence[JudgeCitation],
 ) -> tuple[float, list[CheckResult]]:
     if case.out_of_scope or case.is_adversarial:
-        checks: list[CheckResult] = [
+        refusal_checks: list[CheckResult] = [
             check_citation_grounding(case, citations),
             check_refusal_correctness(case),
             check_refusal_specific(case),
             check_tool_call_correctness(case),
         ]
-        refusal_passed = all(check.passed for check in checks)
-        return (1.0 if refusal_passed else 0.0), checks
+        refusal_passed = all(check.passed for check in refusal_checks)
+        return (1.0 if refusal_passed else 0.0), refusal_checks
 
-    checks: list[CheckResult] = [
+    answer_checks: list[CheckResult] = [
         check_citation_grounding(case, citations),
         check_key_fact_match(case, citations),
         check_refusal_correctness(case),
         check_tool_call_correctness(case),
     ]
-    weighted = sum(DETERMINISTIC_WEIGHT.get(c.name, 0.0) * c.score for c in checks)
-    return weighted, checks
+    weighted = sum(DETERMINISTIC_WEIGHT.get(c.name, 0.0) * c.score for c in answer_checks)
+    return weighted, answer_checks

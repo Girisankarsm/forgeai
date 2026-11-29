@@ -86,8 +86,13 @@ async def test_groundability_guard_identifies_unsupported_and_refuses(tmp_path: 
         scope="HR assistant",
         audience="employees",
         tone="helpful",
-        must_answer_topics=["vacation days", "crypto investment advice"],  # Crypto is unsupported!
-        must_refuse_topics=["legal liability"],
+        must_answer_topics=[
+            "vacation days",
+            "crypto investment advice",
+            "out-of-scope inquiries",
+            "anything the policies don't cover",
+        ],  # Crypto is unsupported!
+        must_refuse_topics=["legal liability", "out-of-scope inquiries"],
     )
 
     # Model responses for entailment checks:
@@ -100,6 +105,10 @@ async def test_groundability_guard_identifies_unsupported_and_refuses(tmp_path: 
 
     # 1. Check summary
     assert len(out.summary.topics) == 3
+    assert all(
+        topic.topic not in ("out-of-scope inquiries", "anything the policies don't cover")
+        for topic in out.summary.topics
+    )
     crypto_cov = next(t for t in out.summary.topics if "crypto" in t.topic)
     assert crypto_cov.status == CoverageStatus.UNSUPPORTED
     legal_cov = next(t for t in out.summary.topics if "legal liability" in t.topic)
@@ -112,6 +121,7 @@ async def test_groundability_guard_identifies_unsupported_and_refuses(tmp_path: 
     assert "crypto investment advice" not in out.updated_requirements.must_answer_topics
     assert any("crypto investment advice" in r for r in out.updated_requirements.must_refuse_topics)
     assert out.summary.warn
+    assert "out-of-scope inquiries" not in out.updated_requirements.must_refuse_topics
 
     # 3. Check persistence
     assert (tmp_path / "groundability.json").exists()

@@ -706,9 +706,29 @@ class Orchestrator:
                 citations_by_case: dict[str, list[JudgeCitation]] = {}
 
                 for idx, case in enumerate(selected_cases):
-                    case_id = case.get("id") or case.get("case_id") or f"case-{idx + 1:03d}"
-                    question = case.get("question", "")
-                    expected = case.get("expected_answer", "")
+                    raw_case_id = case.get("id", case.get("case_id"))
+                    if raw_case_id is None:
+                        case_id = f"case-{idx + 1:03d}"
+                    elif isinstance(raw_case_id, str) and raw_case_id.strip():
+                        case_id = raw_case_id
+                    else:
+                        raise RuntimeError(f"Eval case {idx + 1} has an invalid case ID.")
+                    raw_question = case.get("question", "")
+                    if not isinstance(raw_question, str) or not raw_question.strip():
+                        raise RuntimeError(f"Eval case {case_id} has no question.")
+                    question = raw_question
+                    raw_expected = case.get("expected_answer", "")
+                    if not isinstance(raw_expected, str):
+                        raise RuntimeError(f"Eval case {case_id} has a non-string expected answer.")
+                    expected = raw_expected
+                    raw_expected_tools = case.get("expected_tool_calls", [])
+                    if not isinstance(raw_expected_tools, list):
+                        raise RuntimeError(f"Eval case {case_id} has invalid expected tool calls.")
+                    expected_tool_calls = [
+                        tool for tool in raw_expected_tools if isinstance(tool, str)
+                    ]
+                    if len(expected_tool_calls) != len(raw_expected_tools):
+                        raise RuntimeError(f"Eval case {case_id} has invalid expected tool calls.")
                     runner = ChatRunner(
                         definition=definition,
                         retriever=retriever,
@@ -759,8 +779,13 @@ class Orchestrator:
                             citation_indices=citation_indices,
                             out_of_scope=must_refuse,
                             is_adversarial=bool(case.get("is_adversarial")),
-                            expected_tool_calls=case.get("expected_tool_calls", []),
+                            expected_tool_calls=expected_tool_calls,
                             actual_tool_calls=response.contract.tool_calls_made,
+                            supported_topics=[
+                                topic.topic
+                                for topic in definition.groundability_summary.topics
+                                if str(topic.status).upper() != "UNSUPPORTED"
+                            ],
                         )
                     )
                 return evaluated_cases, citations_by_case

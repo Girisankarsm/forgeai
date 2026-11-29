@@ -53,7 +53,7 @@ def apply_patches(
                 log.debug("Patch add_prompt_rule: rule already present, skipping")
 
         elif op == "tighten_refusal_policy":
-            data["refusal_policy"] = str(val).strip()
+            data["refusal_policy"] = val
             log.info("Patch tighten_refusal_policy")
 
         else:

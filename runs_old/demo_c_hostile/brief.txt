@@ -1,0 +1,1 @@
+HR policy assistant that must answer supported HR questions and refuse requests for relocation allowance and legal advice on dismissals.

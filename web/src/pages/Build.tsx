@@ -18,6 +18,7 @@ import {
 interface RequirementsSummary {
   scope?: string;
   must_answer_topics?: string[];
+  assumptions?: string[];
 }
 
 interface StageTelemetry {
@@ -127,6 +128,7 @@ export default function Build() {
     failedStage,
     failedReasonCode,
     failedReason,
+    agentName,
   } = useSSE(runId || null);
   const cancelled = runStatus === "cancelled";
   const interrupted = runStatus === "interrupted";
@@ -137,6 +139,8 @@ export default function Build() {
   const [reqApproved, setReqApproved] = useState(false);
   const [approving, setApproving] = useState(false);
   const [checkpointReqs, setCheckpointReqs] = useState<RequirementsSummary | null>(null);
+  const [requirementsSummary, setRequirementsSummary] = useState<RequirementsSummary | null>(null);
+  const [requirementsError, setRequirementsError] = useState<string | null>(null);
   const [traceTotals, setTraceTotals] = useState<TraceTelemetry | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [retrying, setRetrying] = useState(false);
@@ -187,12 +191,46 @@ export default function Build() {
 
   // Derive current stage with complete null-safety
   const safeStages = Array.isArray(stages) && stages.length > 0 ? stages : [];
+  const intakeCompleted = safeStages.some(
+    (stage) => stage.id === "intake" && (stage.status === "done" || stage.status === "degraded"),
+  );
   const activeStage = safeStages.find((s) => s.status === "current") || safeStages[0] || {
     id: "intake",
     label: "Intake",
     status: "pending",
   };
   const activeStageIdx = Math.max(1, safeStages.findIndex((s) => s.id === activeStage.id) + 1);
+
+  useEffect(() => {
+    if (!runId || !intakeCompleted) return;
+    let active = true;
+    fetchJson(`${API_BASE}/runs/${runId}/requirements`)
+      .then((data) => {
+        if (!isJsonObject(data)) {
+          throw new Error("Requirements response was not a JSON object.");
+        }
+        if (!active) return;
+        setRequirementsSummary({
+          scope: jsonString(data.scope) || undefined,
+          must_answer_topics: jsonArray(data.must_answer_topics).filter(
+            (topic): topic is string => typeof topic === "string",
+          ),
+          assumptions: jsonArray(data.assumptions).filter(
+            (assumption): assumption is string => typeof assumption === "string",
+          ),
+        });
+      })
+      .catch((error: unknown) => {
+        if (!active) return;
+        const message =
+          error instanceof Error ? error.message : "Requirements could not be loaded.";
+        setRequirementsError(message);
+        console.warn("Could not load intake assumptions:", error);
+      });
+    return () => {
+      active = false;
+    };
+  }, [runId, intakeCompleted]);
 
   const handleCancel = async () => {
     try {
@@ -252,7 +290,9 @@ export default function Build() {
       <div className="flex flex-wrap items-center justify-between gap-4 border-b-2 border-ink pb-6">
         <div className="flex flex-col gap-1">
           <div className="flex items-center gap-3">
-            <Tag label={`Run: ${currentRunId}`} variant="default" />
+            <span className="font-mono text-11 uppercase tracking-widest text-ink-soft">
+              Agent: {agentName || "pending"}
+            </span>
             <span className="font-mono text-11 uppercase tracking-widest text-ink-soft">
               {failed
                 ? `STATUS: FAILED${failedStage ? ` (${failedStage.toUpperCase()})` : ""}`
@@ -444,7 +484,7 @@ export default function Build() {
             />
 
             <div className="flex justify-between font-mono text-11 uppercase tracking-widest border-t border-ink pt-3 mt-1">
-              <span className="text-ink-soft">Latency</span>
+              <span className="text-ink-soft">MODEL TIME (SUM OF CALLS)</span>
               <span className="font-bold text-ink">
                 {((traceTotals ? traceTotals.latencyMs : meter.latencyMs) / 1000).toFixed(1)}s
               </span>
@@ -463,17 +503,26 @@ export default function Build() {
               </span>
             </div>
             {traceTotals &&
-              Object.entries(traceTotals.stages).map(([stage, metrics]) => (
-                <div
-                  key={stage}
-                  className="flex justify-between gap-2 font-mono text-10 border-t border-ink pt-2"
-                >
-                  <span className="text-ink-soft">{stage}</span>
-                  <span className="font-bold text-ink">
-                    {(metrics.durationMs / 1000).toFixed(1)}s · {metrics.tokensUsed} tokens
-                  </span>
-                </div>
-              ))}
+              Object.entries(traceTotals.stages)
+                .filter(
+                  ([stage, metrics]) =>
+                    !(
+                      stage.toLowerCase() === "chat" &&
+                      Number((metrics.durationMs / 1000).toFixed(1)) === 0 &&
+                      metrics.tokensUsed === 0
+                    ),
+                )
+                .map(([stage, metrics]) => (
+                  <div
+                    key={stage}
+                    className="flex justify-between gap-2 font-mono text-10 border-t border-ink pt-2"
+                  >
+                    <span className="text-ink-soft">{stage}</span>
+                    <span className="font-bold text-ink">
+                      {(metrics.durationMs / 1000).toFixed(1)}s · {metrics.tokensUsed} tokens
+                    </span>
+                  </div>
+                ))}
           </div>
 
           {/* Intake Interviewer Box */}
@@ -485,8 +534,25 @@ export default function Build() {
             </div>
             <div className="border border-ink p-3 bg-paper font-mono text-11 flex flex-col gap-2">
               <span role="status" className="text-ink-soft">
-                No intake interview transcript was recorded for this run.
+                Auto mode: no questions asked. Assumptions recorded below.
               </span>
+              {requirementsError ? (
+                <span role="alert" className="text-ember-text">
+                  Requirements could not be loaded: {requirementsError}
+                </span>
+              ) : requirementsSummary ? (
+                requirementsSummary.assumptions?.length ? (
+                  <ul className="list-disc pl-4 text-ink-soft">
+                    {requirementsSummary.assumptions.map((assumption, idx) => (
+                      <li key={idx}>{assumption}</li>
+                    ))}
+                  </ul>
+                ) : (
+                  <span className="text-ink-soft">No assumptions were recorded.</span>
+                )
+              ) : (
+                <span className="text-ink-soft">Assumptions will appear after intake completes.</span>
+              )}
             </div>
           </div>
 

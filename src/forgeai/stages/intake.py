@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 from pydantic import BaseModel, Field
 
 from forgeai.core.models import Requirements
+from forgeai.core.topic_filter import filter_document_topics
 from forgeai.ingest.loaders import LoadedDocument
 from forgeai.ingest.profiler import profile_documents
 from forgeai.llm.base import Message, StageFailure
@@ -127,11 +128,9 @@ class IntakeInterviewerStage:
             open_risks.append("No documents were provided to the agent.")
 
         # Ensure must_answer has at least detected topics if model was sparse
-        must_answer = list(parsed.candidate_must_answer)
+        must_answer = filter_document_topics(parsed.candidate_must_answer)
         if not must_answer and doc_prof.detected_topics:
-            must_answer = list(doc_prof.detected_topics[:5])
-
-        must_answer = list(dict.fromkeys(must_answer))
+            must_answer = filter_document_topics(doc_prof.detected_topics[:5])
 
         scope = parsed.inferred_scope
         if (
@@ -147,7 +146,7 @@ class IntakeInterviewerStage:
             audience=parsed.inferred_audience,
             tone=parsed.inferred_tone,
             must_answer_topics=must_answer,
-            must_refuse_topics=parsed.candidate_must_refuse or ["out-of-scope inquiries"],
+            must_refuse_topics=filter_document_topics(parsed.candidate_must_refuse),
             assumptions=assumptions,
             open_risks=open_risks,
         )

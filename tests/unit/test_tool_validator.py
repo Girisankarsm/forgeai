@@ -6,7 +6,7 @@ Tests at least 8 brief/tool pairs covering accepted, rejected, and disqualified 
 from forgeai.core.models import Requirements, ToolRef
 from forgeai.ingest.loaders import LoadedDocument
 from forgeai.tools.registry import get_default_tool_registry
-from forgeai.tools.validator import validate_tool_selection
+from forgeai.tools.validator import infer_required_tool_names, validate_tool_selection
 
 REGISTRY = get_default_tool_registry()
 
@@ -160,3 +160,68 @@ def test_pair_11_ship_spares_csv_and_calculator_accepted():
     names = {t.name for t in result.accepted}
     assert "csv_lookup" in names
     assert "calculator" in names
+
+
+def test_ship_brief_and_catalogue_require_both_tools():
+    brief = "Procurement agent for vessel spare parts with pricing and calculation"
+    requirements = Requirements(
+        scope=brief,
+        audience="procurement team",
+        tone="formal",
+        must_answer_topics=[
+            "procurement",
+            "pricing",
+            "calculation",
+            "spares_catalogue.csv",
+            "supplier_terms.md",
+        ],
+    )
+    catalogue = LoadedDocument(
+        filename="spares_catalogue.csv",
+        content="part_id,unit_price_usd,stock_qty,lead_time_days",
+        doc_type="csv",
+        size_bytes=52,
+    )
+
+    assert infer_required_tool_names(requirements, [catalogue]) == [
+        "csv_lookup",
+        "calculator",
+    ]
+
+
+def test_hr_requirements_need_no_tools():
+    requirements = Requirements(
+        scope="HR policy assistant for employee leave and expenses",
+        audience="employees",
+        tone="concise",
+        must_answer_topics=["annual leave", "expenses", "code of conduct"],
+    )
+    documents = [
+        LoadedDocument(
+            filename="leave_policy.md",
+            content="",
+            doc_type="md",
+            size_bytes=0,
+        )
+    ]
+
+    assert infer_required_tool_names(requirements, documents) == []
+
+
+def test_text_only_faq_needs_no_tools():
+    requirements = Requirements(
+        scope="Text-only FAQ assistant for office services",
+        audience="employees",
+        tone="concise",
+        must_answer_topics=["office hours", "building locations", "contact details"],
+    )
+    documents = [
+        LoadedDocument(
+            filename="faq.md",
+            content="",
+            doc_type="md",
+            size_bytes=0,
+        )
+    ]
+
+    assert infer_required_tool_names(requirements, documents) == []

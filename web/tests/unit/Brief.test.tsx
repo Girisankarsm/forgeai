@@ -60,4 +60,49 @@ describe("01 Brief Page", () => {
     await user.selectOptions(judgeSelect, "alpha:1");
     expect(await screen.findByRole("alert")).toHaveTextContent(/self-preference warning/i);
   });
+
+  it("warns about likely unrelated documents without blocking the build", async () => {
+    const user = userEvent.setup();
+    await renderBrief();
+    await user.type(
+      screen.getByRole("textbox", { name: /agent brief/i }),
+      "An HR assistant that answers employee questions about leave and benefits.",
+    );
+    await user.upload(
+      screen.getByLabelText("File input"),
+      new File(["supplier terms"], "supplier_terms.md", { type: "text/markdown" }),
+    );
+
+    expect(await screen.findByText(/Possible document mismatch/i)).toHaveTextContent(
+      "supplier_terms.md",
+    );
+    expect(screen.getByText(/1 document selected: supplier_terms\.md/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /ignite build/i })).toBeEnabled();
+  });
+
+  it("skips files with duplicate content and reports the retained file count", async () => {
+    const user = userEvent.setup();
+    await renderBrief();
+    await user.upload(screen.getByLabelText("File input"), [
+      new File(["same policy content"], "leave_policy.md", { type: "text/markdown" }),
+      new File(["same policy content"], "copy_of_policy.md", { type: "text/markdown" }),
+    ]);
+
+    expect(
+      await screen.findByText(/Duplicate content matches leave_policy\.md; file skipped/i),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/1 document selected: leave_policy\.md/)).toBeInTheDocument();
+  });
+
+  it("skips duplicate-numbered filenames and clearly reports an empty selection", async () => {
+    const user = userEvent.setup();
+    await renderBrief();
+    await user.upload(
+      screen.getByLabelText("File input"),
+      new File(["policy content"], "leave_policy (1).md", { type: "text/markdown" }),
+    );
+
+    expect(await screen.findByText(/Duplicate-looking filename skipped/i)).toBeInTheDocument();
+    expect(screen.getByText("0 documents selected: none")).toBeInTheDocument();
+  });
 });

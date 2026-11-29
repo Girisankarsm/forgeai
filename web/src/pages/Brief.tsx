@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useId } from "react";
+import React, { useEffect, useRef, useState, useId } from "react";
 import { useNavigate } from "react-router-dom";
 import { getBuildConfig, startBuild } from "../api/client";
 import Button from "../ui/Button";
@@ -22,12 +22,71 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+function getFileKey(file: File): string {
+  return `${file.name}\u0000${file.size}\u0000${file.lastModified}`;
+}
+
+function hasDuplicateSuffix(name: string): boolean {
+  return /\s\(\d+\)(?=\.[^.]+$|$)/i.test(name);
+}
+
+function readFileBytes(file: File): Promise<Uint8Array> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(reader.error ?? new Error("File content could not be read."));
+    reader.onabort = () => reject(new Error("File content reading was interrupted."));
+    reader.onload = () => {
+      if (reader.result instanceof ArrayBuffer) {
+        resolve(new Uint8Array(reader.result));
+      } else {
+        reject(new Error("File content was not returned as bytes."));
+      }
+    };
+    reader.readAsArrayBuffer(file);
+  });
+}
+
+function bytesEqual(left: Uint8Array, right: Uint8Array): boolean {
+  return left.length === right.length && left.every((byte, index) => byte === right[index]);
+}
+
+function getBriefFileWarnings(brief: string, files: File[]): string[] {
+  const isHrBrief = /\b(?:hr|human resources|employees?|leave|payroll|benefits?)\b/i.test(brief);
+  const isSupplyBrief =
+    /\b(?:ship|spares?|procurement|supplier|catalog(?:ue)?|parts?|inventory)\b/i.test(brief);
+  const catalogueFiles = files.filter((file) =>
+    /\b(?:supplier|catalog(?:ue)?|spares?|parts?|stock|inventory)\b/i.test(
+      file.name.replace(/[_-]+/g, " "),
+    ),
+  );
+  const hrFiles = files.filter((file) =>
+    /\b(?:hr|leave|benefits?|employees?|payroll|compensation)\b/i.test(
+      file.name.replace(/[_-]+/g, " "),
+    ),
+  );
+  const warnings: string[] = [];
+
+  if (isHrBrief && catalogueFiles.length > 0) {
+    warnings.push(
+      `Possible document mismatch: this HR-focused brief includes supplier/catalogue file(s): ${catalogueFiles.map((file) => file.name).join(", ")}.`,
+    );
+  }
+  if (isSupplyBrief && hrFiles.length > 0) {
+    warnings.push(
+      `Possible document mismatch: this supply-focused brief includes HR-policy file(s): ${hrFiles.map((file) => file.name).join(", ")}.`,
+    );
+  }
+  return warnings;
+}
+
 export default function Brief() {
   const navigate = useNavigate();
   const runIdSeed = useId().replace(/[:]/g, "").slice(0, 6);
 
   const [briefText, setBriefText] = useState("");
   const [files, setFiles] = useState<File[]>([]);
+  const filesRef = useRef<File[]>([]);
+  const fileContentsRef = useRef(new Map<string, { name: string; bytes: Uint8Array }>());
   const [fileWarnings, setFileWarnings] = useState<string[]>([]);
   const [availableModels, setAvailableModels] = useState<string[]>([]);
   const [builderModel, setBuilderModel] = useState("");
@@ -67,10 +126,10 @@ export default function Brief() {
     Boolean(builderModel && judgeModel) &&
     getModelFamily(builderModel) === getModelFamily(judgeModel);
 
-  const handleFilesDropped = (droppedList: DroppedFile[]) => {
+  const handleFilesDropped = async (droppedList: DroppedFile[]) => {
     const newFiles: File[] = [];
     const warnings: string[] = [];
-    const seenNames = new Set(files.map((f) => f.name.toLowerCase()));
+    const seenNames = new Set(filesRef.current.map((file) => file.name.toLowerCase()));
 
     for (const d of droppedList) {
       const f = d.file;
@@ -88,17 +147,52 @@ export default function Brief() {
         warnings.push(`${f.name}: Duplicate file already added`);
         continue;
       }
+      if (hasDuplicateSuffix(f.name)) {
+        warnings.push(`${f.name}: Duplicate-looking filename skipped`);
+        continue;
+      }
+
+      let bytes: Uint8Array | undefined;
+      try {
+        bytes = await readFileBytes(f);
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : "unknown file-read error";
+        warnings.push(`${f.name}: Could not check duplicate content (${detail}); file was added`);
+      }
+      if (
+        filesRef.current.some((file) => file.name.toLowerCase() === lower) ||
+        seenNames.has(lower)
+      ) {
+        warnings.push(`${f.name}: Duplicate file already added`);
+        continue;
+      }
+      const matchingContent = bytes
+        ? Array.from(fileContentsRef.current.values()).find((entry) => bytesEqual(entry.bytes, bytes))
+        : undefined;
+      if (matchingContent) {
+        warnings.push(`${f.name}: Duplicate content matches ${matchingContent.name}; file skipped`);
+        continue;
+      }
 
       seenNames.add(lower);
       newFiles.push(f);
+      if (bytes) {
+        fileContentsRef.current.set(getFileKey(f), { name: f.name, bytes });
+      }
     }
 
-    setFiles((prev) => [...prev, ...newFiles]);
+    if (newFiles.length > 0) {
+      filesRef.current = [...filesRef.current, ...newFiles];
+      setFiles(filesRef.current);
+    }
     setFileWarnings(warnings);
   };
 
   const removeFile = (index: number) => {
-    setFiles((prev) => prev.filter((_, i) => i !== index));
+    const removed = filesRef.current[index];
+    filesRef.current = filesRef.current.filter((_, currentIndex) => currentIndex !== index);
+    if (removed) fileContentsRef.current.delete(getFileKey(removed));
+    setFiles(filesRef.current);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -206,18 +300,39 @@ export default function Brief() {
           </p>
 
           <Dropzone
-            onFiles={handleFilesDropped}
+            onFiles={(droppedList) => {
+              void handleFilesDropped(droppedList);
+            }}
             accept={[".pdf", ".csv", ".docx", ".txt", ".md"]}
           />
 
+          {getBriefFileWarnings(briefText, files).map((warning) => (
+            <p
+              key={warning}
+              role="status"
+              className="border border-ink p-3 bg-paper font-mono text-11 text-ember-text"
+            >
+              Warning: {warning}
+            </p>
+          ))}
+
           {/* Warnings */}
           {fileWarnings.length > 0 && (
-            <div className="border border-ink p-3 bg-paper font-mono text-11 text-ember-text flex flex-col gap-1">
-              {fileWarnings.map((w, idx) => (
-                <div key={idx}>⚠ {w}</div>
+            <div
+              role="status"
+              aria-live="polite"
+              className="border border-ink p-3 bg-paper font-mono text-11 text-ember-text flex flex-col gap-1"
+            >
+              {fileWarnings.map((warning, idx) => (
+                <div key={idx}>Warning: {warning}</div>
               ))}
             </div>
           )}
+
+          <p role="status" aria-live="polite" className="font-mono text-11 text-ink">
+            {files.length} document{files.length === 1 ? "" : "s"} selected:{" "}
+            {files.length > 0 ? files.map((file) => file.name).join(", ") : "none"}
+          </p>
 
           {/* File chips */}
           {files.length > 0 && (

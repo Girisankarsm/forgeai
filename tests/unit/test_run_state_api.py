@@ -209,6 +209,66 @@ def test_completed_run_state(client: TestClient, tmp_path: Path, monkeypatch):
     assert data["status"] == "completed"
 
 
+def test_scorecard_includes_eval_generation_warning(
+    client: TestClient, tmp_path: Path, monkeypatch
+):
+    run_id = "test_run_scorecard_eval_warning"
+    run_dir = tmp_path / run_id
+    run_dir.mkdir()
+    (run_dir / "scorecard.json").write_text(
+        json.dumps({"run_id": run_id, "iterations": [], "final_score": 0.0}),
+        encoding="utf-8",
+    )
+    warning = "edge 1/6, two_document 0/3, ambiguous 0/2"
+    (run_dir / "eval_stats.json").write_text(
+        json.dumps({"warning": warning}),
+        encoding="utf-8",
+    )
+
+    from forgeai.api import main as api_main
+
+    monkeypatch.setattr(api_main, "_run_path", lambda _: run_dir)
+
+    response = client.get(f"/api/runs/{run_id}/scorecard")
+
+    assert response.status_code == 200
+    assert response.json()["eval_stats"]["warning"] == warning
+
+
+def test_scorecard_api_exposes_pass_rate_as_primary_score(
+    client: TestClient, tmp_path: Path, monkeypatch
+):
+    run_id = "test_run_scorecard_pass_rate"
+    run_dir = tmp_path / run_id
+    run_dir.mkdir()
+    (run_dir / "scorecard.json").write_text(
+        json.dumps(
+            {
+                "run_id": run_id,
+                "final_score": 0.93,
+                "iterations": [
+                    {
+                        "n_cases": 10,
+                        "n_passed": 5,
+                        "score_mean": 0.93,
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    from forgeai.api import main as api_main
+
+    monkeypatch.setattr(api_main, "_run_path", lambda _: run_dir)
+
+    response = client.get(f"/api/runs/{run_id}/scorecard")
+
+    assert response.status_code == 200
+    assert response.json()["final_score"] == 0.5
+    assert response.json()["final_mean_score"] == 0.93
+
+
 def test_cancel_run_persists_terminal_status(
     client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

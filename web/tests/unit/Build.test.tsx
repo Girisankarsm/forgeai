@@ -53,6 +53,8 @@ describe("02 Build Page", () => {
     expect(screen.getByRole("list", { name: /pipeline stages/i })).toBeInTheDocument();
     expect(screen.getByRole("log", { name: /furnace log/i })).toBeInTheDocument();
     expect(screen.getByText(/resource meters/i)).toBeInTheDocument();
+    expect(screen.getByText("Agent: pending")).toBeInTheDocument();
+    expect(screen.queryByText("Run: run_test")).not.toBeInTheDocument();
   });
 
   it("uses call-level telemetry without double-counting stage summaries", async () => {
@@ -103,6 +105,8 @@ describe("02 Build Page", () => {
           completion_tokens: 3,
         },
       },
+      { timestamp: 21.5, event: "stage_started", stage: "chat" },
+      { timestamp: 21.5, event: "stage_done", stage: "chat" },
       { timestamp: 22, event: "stage_done", stage: "optimizer" },
     ];
     vi.stubGlobal(
@@ -111,7 +115,9 @@ describe("02 Build Page", () => {
         Promise.resolve(
           new Response(
             JSON.stringify(
-              String(input).endsWith("/trace") ? trace : { status: "running" },
+              String(input).endsWith("/trace")
+                ? trace
+                : { status: "running", agent_name: "Test Policy Agent" },
             ),
             { status: 200 },
           ),
@@ -126,10 +132,40 @@ describe("02 Build Page", () => {
         "36",
       ),
     );
+    expect(await screen.findByText("Agent: Test Policy Agent")).toBeInTheDocument();
     expect(screen.getByText("1.3s")).toBeInTheDocument();
+    expect(screen.getByText("MODEL TIME (SUM OF CALLS)")).toBeInTheDocument();
+    expect(screen.queryByText("chat")).not.toBeInTheDocument();
     expect(screen.getByText("optimizer")).toBeInTheDocument();
     expect(screen.getByText("optimizer").parentElement).toHaveTextContent(/12\.0s · 20 tokens/);
     expect(screen.getByText("judge").parentElement).toHaveTextContent(/2\.0s · 16 tokens/);
+  });
+
+  it("shows auto-mode assumptions from the persisted requirements", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        const payload = url.endsWith("/requirements")
+          ? { assumptions: ["The policies are current."] }
+          : url.endsWith("/trace")
+            ? []
+            : {
+                status: "completed",
+                stages: [{ name: "intake", status: "done" }],
+              };
+        return Promise.resolve(new Response(JSON.stringify(payload), { status: 200 }));
+      }),
+    );
+    renderBuild();
+
+    expect(
+      await screen.findByText("Auto mode: no questions asked. Assumptions recorded below."),
+    ).toBeInTheDocument();
+    expect(await screen.findByText("The policies are current.")).toBeInTheDocument();
+    expect(
+      screen.queryByText("No intake interview transcript was recorded for this run."),
+    ).not.toBeInTheDocument();
   });
 
   it("opens cancel confirmation modal when cancel button is clicked", async () => {

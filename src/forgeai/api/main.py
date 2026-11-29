@@ -165,7 +165,14 @@ async def list_runs() -> list[dict[str, Any]]:
         if scorecard_path.exists():
             try:
                 sc = json.loads(scorecard_path.read_text(encoding="utf-8"))
-                score = sc.get("final_score", 0.0)
+                iterations = sc.get("iterations", [])
+                if iterations:
+                    final_iteration = iterations[-1]
+                    n_cases = final_iteration.get("n_cases", 0)
+                    n_passed = final_iteration.get("n_passed", 0)
+                    score = n_passed / n_cases if n_cases else 0.0
+                else:
+                    score = sc.get("final_score", 0.0)
             except Exception:
                 pass
 
@@ -769,6 +776,13 @@ async def get_scorecard(run_id: str) -> dict[str, Any]:
     if not path.exists():
         raise HTTPException(status_code=404, detail="Scorecard not yet generated for this run")
     scorecard = cast(dict[str, Any], json.loads(path.read_text(encoding="utf-8")))
+    iterations = scorecard.get("iterations", [])
+    if iterations:
+        final_iteration = iterations[-1]
+        n_cases = final_iteration.get("n_cases", 0)
+        n_passed = final_iteration.get("n_passed", 0)
+        scorecard["final_score"] = n_passed / n_cases if n_cases else 0.0
+        scorecard["final_mean_score"] = final_iteration.get("score_mean", 0.0)
     judge_path = run_dir / "judge_report.json"
     if judge_path.exists():
         judge_report = json.loads(judge_path.read_text(encoding="utf-8"))
@@ -812,6 +826,9 @@ async def get_scorecard(run_id: str) -> dict[str, Any]:
     optimizer_path = run_dir / "optimizer_status.json"
     if optimizer_path.exists():
         scorecard["optimizer_status"] = json.loads(optimizer_path.read_text(encoding="utf-8"))
+    eval_stats_path = run_dir / "eval_stats.json"
+    if eval_stats_path.exists():
+        scorecard["eval_stats"] = json.loads(eval_stats_path.read_text(encoding="utf-8"))
     return scorecard
 
 

@@ -8,13 +8,13 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import math
 import re
 import time
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from forgeai.core.metrics import wilson_interval
 from forgeai.judge.calibration import CalibrationReport, calibrate
 from forgeai.judge.deterministic import run_deterministic_checks
 from forgeai.judge.rubric import judge_with_rubric
@@ -26,24 +26,6 @@ log = logging.getLogger(__name__)
 
 DET_WEIGHT = 0.60
 RUB_WEIGHT = 0.40
-
-
-def _wilson_interval(
-    successes: int, total: int, *, z: float = 1.959963984540054
-) -> tuple[float, float]:
-    """Return a two-sided Wilson score interval for a binomial pass rate."""
-    if total == 0:
-        return 0.0, 0.0
-    proportion = successes / total
-    z_squared = z * z
-    denominator = 1 + z_squared / total
-    center = (proportion + z_squared / (2 * total)) / denominator
-    margin = (
-        z
-        * math.sqrt(proportion * (1 - proportion) / total + z_squared / (4 * total * total))
-        / denominator
-    )
-    return center - margin, center + margin
 
 
 async def run_judge(
@@ -153,6 +135,7 @@ async def run_judge(
                         "passed": c.passed,
                         "score": c.score,
                         "reason": c.reason,
+                        "details": c.details,
                     }
                     for c in checks
                 ],
@@ -161,9 +144,7 @@ async def run_judge(
             )
 
         final = DET_WEIGHT * det_score + RUB_WEIGHT * rub_score
-        refusal_correct = (case.out_of_scope or case.is_adversarial) and all(
-            check.passed for check in checks
-        )
+        deterministic_gates_pass = all(check.passed for check in checks)
 
         log.info("Judged %s → det=%.3f rub=%.3f final=%.3f", cid, det_score, rub_score, final)
         return JudgeCaseOutput(
@@ -177,22 +158,12 @@ async def run_judge(
                     "passed": c.passed,
                     "score": c.score,
                     "reason": c.reason,
+                    "details": c.details,
                 }
                 for c in checks
             ],
             rubric_meta=rub_meta,
-            passed=(
-                (refusal_correct and final >= 0.70)
-                if (case.out_of_scope or case.is_adversarial)
-                else (
-                    final >= 0.70
-                    and all(
-                        check.passed
-                        for check in checks
-                        if check.name == "refusal_correctness"
-                    )
-                )
-            ),
+            passed=deterministic_gates_pass and final >= 0.70,
             judge_unavailable=False,
         )
 
@@ -206,16 +177,16 @@ async def run_judge(
     ]
     judge_unavailable_count = len(outputs) - len(scored_outputs)
 
-    n = len(final_scores)
-    mean_score = sum(final_scores) / n if n else 0.0
+    n_cases = len(final_scores)
+    mean_score = sum(final_scores) / n_cases if n_cases else 0.0
     passing_outputs = [
         output
         for output in outputs
         if not output.judge_unavailable and output.passed and output.final_score is not None
     ]
-    pass_count = len(passing_outputs)
-    pass_rate = pass_count / n if n else 0.0
-    ci_lo, ci_hi = _wilson_interval(pass_count, n)
+    n_passed = len(passing_outputs)
+    pass_rate = n_passed / n_cases if n_cases else 0.0
+    ci_lo, ci_hi = wilson_interval(n_passed, n_cases)
 
     calib = calibrate(case_ids, det_scores, rub_scores)
     prompt_token_total = sum(int(output.rubric_meta.get("prompt_tokens", 0)) for output in outputs)
@@ -225,15 +196,17 @@ async def run_judge(
 
     report: dict[str, Any] = {
         "summary": {
-            "n": n,
-            "mean_score": mean_score,
             "pass_rate": pass_rate,
             "pass_rate_ci_low": ci_lo,
             "pass_rate_ci_high": ci_hi,
+            "n_cases": n_cases,
+            "n_passed": n_passed,
+            "mean_score": mean_score,
+            "n": n_cases,
             "ci_method": "wilson",
             "ci_seed": ci_seed,
-            "passed": pass_count,
-            "failed": n - pass_count,
+            "passed": n_passed,
+            "failed": n_cases - n_passed,
             "judge_unavailable_count": judge_unavailable_count,
             "prompt_tokens": prompt_token_total,
             "completion_tokens": completion_token_total,
@@ -242,9 +215,9 @@ async def run_judge(
             ),
             "judge_positions": judge_positions,
             "passed_formula": (
-                "refusal cases: deterministic refusal-specific checks all pass "
-                "AND final_score >= 0.70; answer cases: final_score >= 0.70 "
-                "AND refusal correctness passes"
+                "all deterministic gates pass AND final_score >= 0.70; "
+                "refusal-specific cases require a refusal, no citations or tool calls, "
+                "no unsupported claims, and at most 30 words"
             ),
         },
         "calibration": {
@@ -292,7 +265,7 @@ async def run_judge(
                             "duration_ms": (time.perf_counter() - started_clock) * 1000,
                             "prompt_tokens": prompt_token_total,
                             "completion_tokens": completion_token_total,
-                            "cases_scored": n,
+                            "cases_scored": n_cases,
                             "judge_unavailable_count": judge_unavailable_count,
                         },
                     }

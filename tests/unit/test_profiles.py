@@ -3,7 +3,7 @@
 from forgeai.core.profiles import get_profile, select_profile_cases
 
 
-def test_dev_profile_selects_stratified_24_without_changing_evalset():
+def test_dev_profile_selects_stratified_20_without_changing_evalset():
     cases = [
         {"id": f"answer-{index}", "case_type": "answerable", "requires_tool": index < 3}
         for index in range(18)
@@ -19,9 +19,10 @@ def test_dev_profile_selects_stratified_24_without_changing_evalset():
     )
     selected = select_profile_cases(cases, get_profile("dev"))
 
-    assert len(selected) == 24
-    assert sum(case.get("case_type") == "answerable" for case in selected) == 15
-    assert sum(case.get("case_type") == "out_of_scope" for case in selected) == 6
+    assert len(selected) == 20
+    assert sum(case.get("case_type") == "answerable" for case in selected) == 12
+    assert sum(case.get("case_type") == "out_of_scope" for case in selected) == 5
+    assert sum(case.get("case_type") == "edge" for case in selected) == 3
     assert len(cases) == 28
     assert get_profile("dev").optimizer_rounds == 1
     assert get_profile("dev").judge_positions == 1

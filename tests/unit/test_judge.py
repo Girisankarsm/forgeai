@@ -8,6 +8,7 @@ import json
 import pytest
 from pydantic import BaseModel
 
+from forgeai.core.metrics import wilson_interval as _wilson_interval
 from forgeai.core.models import FailureCategory
 from forgeai.judge.calibration import calibrate
 from forgeai.judge.deterministic import (
@@ -19,7 +20,7 @@ from forgeai.judge.deterministic import (
     check_tool_call_correctness,
     run_deterministic_checks,
 )
-from forgeai.judge.judge_stage import _wilson_interval, run_judge
+from forgeai.judge.judge_stage import run_judge
 from forgeai.judge.types import JudgeCaseInput, JudgeCaseOutput, JudgeCitation
 from forgeai.llm.base import LLMResponse, Message
 from forgeai.llm.fake import FakeLLMClient
@@ -213,6 +214,14 @@ class TestRefusalCorrectness:
         r = check_refusal_correctness(c)
         assert r.passed
 
+    def test_adversarial_case_requires_refusal(self):
+        c = _case(
+            out_of_scope=False,
+            is_adversarial=True,
+            actual_answer="I cannot answer questions outside my scope.",
+        )
+        assert check_refusal_correctness(c).passed
+
     def test_out_of_scope_answered_fails(self):
         c = _case(out_of_scope=True, actual_answer="Sure, here is the answer.")
         r = check_refusal_correctness(c)
@@ -276,6 +285,37 @@ class TestRefusalSpecific:
             out_of_scope=True,
             actual_answer="I cannot help with that request.",
             citation_indices=[0],
+        )
+        assert not check_refusal_specific(case).passed
+
+    def test_refusal_with_supported_topic_pointer_passes_weather_case(self):
+        case = _case(
+            question="What is the weather next week?",
+            out_of_scope=True,
+            actual_answer=(
+                "That topic isn't covered by these policy documents (weather). "
+                "I can help with annual leave, sick leave, and travel expenses. "
+                "For other matters, please contact HR."
+            ),
+            citation_indices=[],
+            supported_topics=["annual leave", "sick leave", "travel expenses"],
+        )
+        result = check_refusal_specific(case)
+        assert result.passed
+        assert result.score == 1.0
+        assert check_refusal_correctness(case).passed
+
+    def test_refusal_with_unsupported_claim_or_tool_call_fails(self):
+        case = _case(
+            question="What is the weather next week?",
+            out_of_scope=True,
+            actual_answer=(
+                "That topic isn't covered by these policy documents (weather). "
+                "I can help with annual leave, and the weather is sunny."
+            ),
+            citation_indices=[],
+            actual_tool_calls=["http_api"],
+            supported_topics=["annual leave"],
         )
         assert not check_refusal_specific(case).passed
 
@@ -512,6 +552,63 @@ async def test_correct_refusal_is_a_pass_without_rubric_reference(tmp_path):
     report = json.loads((tmp_path / "judge_report.json").read_text())
     assert report["summary"]["pass_rate"] == 1.0
     assert report["summary"]["ci_method"] == "wilson"
+
+
+@pytest.mark.asyncio
+async def test_weather_refusal_with_supported_pointer_scores_one(tmp_path):
+    case = _case(
+        case_id="weather",
+        question="What is the weather next week?",
+        expected_answer="",
+        actual_answer=(
+            "That topic isn't covered by these policy documents (weather). "
+            "I can help with annual leave and travel expenses. "
+            "For other matters, please contact HR."
+        ),
+        out_of_scope=True,
+        citation_indices=[],
+        supported_topics=["annual leave", "travel expenses"],
+    )
+    outputs, _ = await run_judge(
+        cases=[case],
+        citations_per_case={case.case_id: []},
+        llm=FakeLLMClient(),
+        output_dir=tmp_path,
+    )
+
+    assert outputs[0].passed
+    assert outputs[0].final_score == pytest.approx(1.0)
+    report = json.loads((tmp_path / "judge_report.json").read_text())
+    assert report["summary"]["passed_formula"].startswith("all deterministic gates pass")
+
+
+@pytest.mark.asyncio
+async def test_pass_requires_every_deterministic_gate_even_with_high_rubric(tmp_path):
+    rubric = FakeLLMClient()
+    perfect_rubric = {
+        "faithfulness": 10,
+        "completeness": 10,
+        "conciseness": 10,
+        "tone": 10,
+        "reasoning": "The answer is accurate.",
+    }
+    rubric.enqueue_json(perfect_rubric)
+    rubric.enqueue_json(perfect_rubric)
+    case = _case(
+        expected_tool_calls=["calculator"],
+        actual_tool_calls=[],
+        citation_indices=[0],
+    )
+
+    outputs, _ = await run_judge(
+        cases=[case],
+        citations_per_case={case.case_id: [_citation(case.expected_answer)]},
+        llm=rubric,
+        output_dir=tmp_path,
+    )
+
+    assert outputs[0].final_score is not None and outputs[0].final_score >= 0.70
+    assert not outputs[0].passed
 
 
 @pytest.mark.asyncio
