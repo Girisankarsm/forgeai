@@ -7,21 +7,22 @@ Zero mock data, zero canned loops.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import logging
 import re
 import shutil
 import time
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Annotated, Any, cast
+from typing import Annotated, Any, Literal, cast
 
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 from sse_starlette.sse import EventSourceResponse
 
 from forgeai.core.models import AgentDefinition, Requirements, RunState
@@ -33,6 +34,13 @@ from forgeai.orchestrator.orchestrator import Orchestrator
 from forgeai.retrieval.hybrid import HybridRetriever
 from forgeai.runner.chat_runner import ChatRunner
 from forgeai.settings import Settings, get_settings, validate_model_families
+from forgeai.stages.intake import (
+    IntakeQuestion,
+    apply_answers,
+    build_docs_summary,
+    generate_questions,
+    write_intake_dialogue,
+)
 
 log = logging.getLogger(__name__)
 
@@ -44,6 +52,14 @@ def _create_llm_client(settings: Settings) -> LLMClient:
             timeout=settings.request_timeout,
         )
     return create_llm_client(settings)
+
+
+async def _close_llm_client(client: LLMClient) -> None:
+    close = getattr(client, "aclose", None)
+    if callable(close):
+        result = close()
+        if inspect.isawaitable(result):
+            await cast(Awaitable[None], result)
 
 
 @asynccontextmanager
@@ -71,6 +87,12 @@ _CHAT_SESSIONS: dict[str, list[dict[str, Any]]] = {}
 class ChatRequest(BaseModel):
     message: str
     session_id: str = "default"
+
+
+class IntakeAnswersRequest(BaseModel):
+    run_id: str
+    answers: dict[str, str] = Field(default_factory=dict)
+    skipped: bool = False
 
 
 def _run_path(run_id: str) -> Path:
@@ -342,6 +364,232 @@ async def create_run(
         "message": f"Run {run_id} initiated successfully",
         "stream_url": f"/api/runs/{run_id}/events",
         "duplicate_files_skipped": duplicate_files,
+    }
+
+
+@app.post("/api/intake/questions")
+async def start_intake_interview(
+    brief: str = Form(...),
+    builder_model: str | None = Form(None),
+    judge_model: str | None = Form(None),
+    budget_tokens: int | None = Form(None),
+    max_rounds: int | None = Form(None),
+    review_requirements: bool = Form(False),
+    files: Annotated[list[UploadFile] | None, File()] = None,
+) -> dict[str, Any]:
+    """Create a waiting run and return the shared intake questions."""
+    base_settings = get_settings()
+    selected_builder_model = builder_model or base_settings.default_model
+    selected_judge_model = judge_model or base_settings.judge_model
+    try:
+        validate_model_families(selected_builder_model, selected_judge_model)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    selected_budget = budget_tokens or base_settings.default_token_budget
+    selected_rounds = max_rounds or base_settings.max_optimizer_iterations
+    if selected_budget < 1000:
+        raise HTTPException(status_code=422, detail="Token budget must be at least 1,000.")
+    if not 1 <= selected_rounds <= 3:
+        raise HTTPException(status_code=422, detail="max_rounds must be between 1 and 3")
+
+    settings_updates: dict[str, Any] = {
+        "default_model": selected_builder_model,
+        "judge_model": selected_judge_model,
+        "max_optimizer_iterations": selected_rounds,
+        "default_token_budget": selected_budget,
+    }
+    if builder_model is not None:
+        settings_updates["chat_model"] = None
+    settings = base_settings.model_copy(update=settings_updates)
+    run_id = f"run_{int(time.time())}_{uuid.uuid4().hex[:6]}"
+    run_dir = settings.run_dir(run_id)
+    docs_dir = run_dir / "docs"
+    docs_dir.mkdir(parents=True, exist_ok=True)
+
+    seen_stems: set[str] = set()
+    duplicate_files: list[str] = []
+    for uploaded in files or []:
+        if not uploaded.filename:
+            continue
+        filename = Path(uploaded.filename).name
+        stem = filename[:-4] if filename.endswith(".pdf") else filename
+        normalized_stem = stem.casefold()
+        if normalized_stem in seen_stems:
+            duplicate_files.append(uploaded.filename)
+            continue
+        seen_stems.add(normalized_stem)
+        with (docs_dir / filename).open("wb") as target:
+            shutil.copyfileobj(uploaded.file, target)
+    if duplicate_files:
+        shutil.rmtree(run_dir)
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "message": "Duplicate documents were uploaded. Remove duplicates and try again.",
+                "files": duplicate_files,
+            },
+        )
+
+    (run_dir / "brief.txt").write_text(brief, encoding="utf-8")
+    (run_dir / "run_config.json").write_text(
+        json.dumps(
+            {
+                "builder_model": selected_builder_model,
+                "judge_model": selected_judge_model,
+                "chat_model": settings.role_config("chat").model,
+                "provider": settings.llm_provider,
+                "budget_tokens": selected_budget,
+                "max_rounds": selected_rounds,
+                "review_requirements": review_requirements,
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    run_state = RunState(run_id=run_id).model_dump(mode="json")
+    run_state["status"] = "paused"
+    run_state["stage"] = "intake_waiting"
+    run_state["current_stage"] = "intake_waiting"
+    (run_dir / "run_state.json").write_text(json.dumps(run_state, indent=2), encoding="utf-8")
+
+    llm = _create_llm_client(settings)
+    verify_llm_production_guard(llm)
+    try:
+        docs_summary = build_docs_summary(docs_dir)
+        (run_dir / "intake_docs_summary.txt").write_text(docs_summary, encoding="utf-8")
+        questions = await generate_questions(
+            brief,
+            docs_summary,
+            client=llm,
+            settings=settings,
+            run_dir=run_dir,
+        )
+        write_intake_dialogue(run_dir, questions, {}, "user")
+    finally:
+        await _close_llm_client(llm)
+
+    return {
+        "run_id": run_id,
+        "status": "intake_waiting",
+        "questions": [question.model_dump() for question in questions[:5]],
+        "duplicate_files_skipped": duplicate_files,
+    }
+
+
+@app.get("/api/runs/{run_id}/intake")
+async def get_intake_interview(run_id: str) -> dict[str, Any]:
+    run_dir = _run_path(run_id)
+    state_path = run_dir / "run_state.json"
+    dialogue_path = run_dir / "intake_dialogue.json"
+    if not state_path.is_file() or not dialogue_path.is_file():
+        raise HTTPException(status_code=404, detail="Intake interview not found.")
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    if state.get("current_stage") != "intake_waiting":
+        raise HTTPException(status_code=409, detail="This run is no longer waiting for intake.")
+    dialogue = json.loads(dialogue_path.read_text(encoding="utf-8"))
+    return {
+        "run_id": run_id,
+        "questions": dialogue.get("questions", [])[:5],
+        "status": "intake_waiting",
+    }
+
+
+@app.post("/api/intake/answers")
+async def submit_intake_answers(request: IntakeAnswersRequest) -> dict[str, str]:
+    run_id = request.run_id
+    run_dir = _run_path(run_id)
+    state_path = run_dir / "run_state.json"
+    dialogue_path = run_dir / "intake_dialogue.json"
+    if not state_path.is_file() or not dialogue_path.is_file():
+        raise HTTPException(status_code=404, detail=f"Intake interview for {run_id} not found.")
+    state_data = json.loads(state_path.read_text(encoding="utf-8"))
+    if state_data.get("current_stage") != "intake_waiting":
+        raise HTTPException(status_code=409, detail="This run is not waiting for intake answers.")
+
+    dialogue_data = json.loads(dialogue_path.read_text(encoding="utf-8"))
+    questions = [
+        IntakeQuestion.model_validate(item) for item in dialogue_data.get("questions", [])[:5]
+    ]
+    answers = {
+        question.id: (
+            question.default
+            if request.skipped or not request.answers.get(question.id, "").strip()
+            else request.answers[question.id].strip()
+        )
+        for question in questions
+    }
+    source: Literal["user", "auto_default"] = "auto_default" if request.skipped else "user"
+
+    settings = get_settings()
+    config_path = run_dir / "run_config.json"
+    config = json.loads(config_path.read_text(encoding="utf-8")) if config_path.is_file() else {}
+    settings = settings.model_copy(
+        update={
+            "default_model": config.get("builder_model", settings.default_model),
+            "judge_model": config.get("judge_model", settings.judge_model),
+            "max_optimizer_iterations": config.get("max_rounds", settings.max_optimizer_iterations),
+            "llm_provider": config.get("provider", settings.llm_provider),
+        }
+    )
+    brief = (run_dir / "brief.txt").read_text(encoding="utf-8")
+    summary_path = run_dir / "intake_docs_summary.txt"
+    docs_summary = (
+        summary_path.read_text(encoding="utf-8")
+        if summary_path.is_file()
+        else build_docs_summary(run_dir / "docs")
+    )
+    llm = _create_llm_client(settings)
+    verify_llm_production_guard(llm)
+    try:
+        await apply_answers(
+            brief,
+            docs_summary,
+            questions,
+            answers,
+            source,
+            client=llm,
+            settings=settings,
+            run_dir=run_dir,
+        )
+    finally:
+        await _close_llm_client(llm)
+
+    state_data["status"] = "queued"
+    state_data["stage"] = "intake"
+    state_data["current_stage"] = "intake"
+    state_path.write_text(json.dumps(state_data, indent=2), encoding="utf-8")
+
+    llm = _create_llm_client(settings)
+    verify_llm_production_guard(llm)
+    orchestrator = Orchestrator(
+        run_dir=run_dir,
+        llm=llm,
+        settings=settings,
+        resume=True,
+        review_requirements=bool(config.get("review_requirements", False)),
+    )
+
+    async def _execute_intake_pipeline() -> None:
+        try:
+            async for event in orchestrator.run():
+                await _emit_event(
+                    run_id,
+                    event.event,
+                    event.data,
+                    event_id=str(event.timestamp),
+                )
+        except Exception as exc:
+            log.exception("Intake pipeline execution failed for %s", run_id)
+            await _emit_event(run_id, "stage_failed", {"error": str(exc)})
+        finally:
+            await _close_llm_client(llm)
+
+    _ACTIVE_TASKS[run_id] = asyncio.create_task(_execute_intake_pipeline())
+    return {
+        "run_id": run_id,
+        "status": "running",
+        "message": f"Run {run_id} resumed after intake.",
+        "stream_url": f"/api/runs/{run_id}/events",
     }
 
 

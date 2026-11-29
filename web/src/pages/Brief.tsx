@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState, useId } from "react";
 import { useNavigate } from "react-router-dom";
-import { getBuildConfig, startBuild } from "../api/client";
+import { API_BASE, getBuildConfig, startBuild } from "../api/client";
 import Button from "../ui/Button";
 import Dropzone, { DroppedFile } from "../ui/Dropzone";
 import Field from "../ui/Field";
@@ -30,6 +30,15 @@ function hasDuplicateSuffix(name: string): boolean {
   return /\s\(\d+\)(?=\.[^.]+$|$)/i.test(name);
 }
 
+interface IntakeQuestion {
+  id: string;
+  question: string;
+  why: string;
+  default: string;
+}
+
+const PENDING_INTAKE_KEY = "forgeai.pendingIntakeRun";
+
 function readFileBytes(file: File): Promise<Uint8Array> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -50,35 +59,6 @@ function bytesEqual(left: Uint8Array, right: Uint8Array): boolean {
   return left.length === right.length && left.every((byte, index) => byte === right[index]);
 }
 
-function getBriefFileWarnings(brief: string, files: File[]): string[] {
-  const isHrBrief = /\b(?:hr|human resources|employees?|leave|payroll|benefits?)\b/i.test(brief);
-  const isSupplyBrief =
-    /\b(?:ship|spares?|procurement|supplier|catalog(?:ue)?|parts?|inventory)\b/i.test(brief);
-  const catalogueFiles = files.filter((file) =>
-    /\b(?:supplier|catalog(?:ue)?|spares?|parts?|stock|inventory)\b/i.test(
-      file.name.replace(/[_-]+/g, " "),
-    ),
-  );
-  const hrFiles = files.filter((file) =>
-    /\b(?:hr|leave|benefits?|employees?|payroll|compensation)\b/i.test(
-      file.name.replace(/[_-]+/g, " "),
-    ),
-  );
-  const warnings: string[] = [];
-
-  if (isHrBrief && catalogueFiles.length > 0) {
-    warnings.push(
-      `Possible document mismatch: this HR-focused brief includes supplier/catalogue file(s): ${catalogueFiles.map((file) => file.name).join(", ")}.`,
-    );
-  }
-  if (isSupplyBrief && hrFiles.length > 0) {
-    warnings.push(
-      `Possible document mismatch: this supply-focused brief includes HR-policy file(s): ${hrFiles.map((file) => file.name).join(", ")}.`,
-    );
-  }
-  return warnings;
-}
-
 export default function Brief() {
   const navigate = useNavigate();
   const runIdSeed = useId().replace(/[:]/g, "").slice(0, 6);
@@ -97,6 +77,10 @@ export default function Brief() {
   const [reviewReqs, setReviewReqs] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [intakeRunId, setIntakeRunId] = useState<string | null>(null);
+  const [intakeQuestions, setIntakeQuestions] = useState<IntakeQuestion[]>([]);
+  const [intakeAnswers, setIntakeAnswers] = useState<Record<string, string>>({});
+  const [useDefaultsAvailable, setUseDefaultsAvailable] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -118,6 +102,49 @@ export default function Brief() {
     return () => {
       active = false;
     };
+  }, []);
+
+  useEffect(() => {
+    const pendingRunId = window.sessionStorage.getItem(PENDING_INTAKE_KEY);
+    if (!pendingRunId) return;
+    const controller = new AbortController();
+    fetch(`${API_BASE}/runs/${encodeURIComponent(pendingRunId)}/intake`, {
+      signal: controller.signal,
+    })
+      .then(async (response) => {
+        if (!response.ok) throw new Error("No unanswered intake interview was found.");
+        const result: unknown = await response.json();
+        if (
+          typeof result !== "object" ||
+          result === null ||
+          !("questions" in result) ||
+          !Array.isArray(result.questions)
+        ) {
+          throw new Error("The server returned invalid intake questions.");
+        }
+        const questions = result.questions.filter(
+          (question): question is IntakeQuestion =>
+            typeof question === "object" &&
+            question !== null &&
+            "id" in question &&
+            typeof question.id === "string" &&
+            "question" in question &&
+            typeof question.question === "string" &&
+            "default" in question &&
+            typeof question.default === "string",
+        );
+        setIntakeRunId(pendingRunId);
+        setIntakeQuestions(questions.slice(0, 5));
+        setIntakeAnswers(
+          Object.fromEntries(questions.map((question) => [question.id, question.default])),
+        );
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          window.sessionStorage.removeItem(PENDING_INTAKE_KEY);
+        }
+      });
+    return () => controller.abort();
   }, []);
 
   // Validation
@@ -197,12 +224,125 @@ export default function Brief() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!briefValid || submitting) return;
+    if ((!briefValid && !intakeRunId) || submitting) return;
 
     setSubmitting(true);
     setSubmitError(null);
+    setUseDefaultsAvailable(false);
 
     try {
+      if (intakeRunId) {
+        await submitIntakeAnswers(false);
+        return;
+      }
+
+      const formData = new FormData();
+      formData.append("brief", briefText);
+      if (builderModel) formData.append("builder_model", builderModel);
+      if (judgeModel) formData.append("judge_model", judgeModel);
+      if (budgetTokens) formData.append("budget_tokens", budgetTokens.toString());
+      if (maxRounds) formData.append("max_rounds", maxRounds.toString());
+      formData.append("review_requirements", reviewReqs.toString());
+      files.forEach((file) => formData.append("files", file));
+
+      const controller = new AbortController();
+      const timeout = window.setTimeout(() => controller.abort(), 120_000);
+      let response: Response;
+      try {
+        response = await fetch(`${API_BASE}/intake/questions`, {
+          method: "POST",
+          body: formData,
+          signal: controller.signal,
+        });
+      } finally {
+        window.clearTimeout(timeout);
+      }
+      if (!response.ok) {
+        throw new Error("Could not prepare intake questions. You can use defaults to continue.");
+      }
+      const result: unknown = await response.json();
+      if (
+        typeof result !== "object" ||
+        result === null ||
+        !("run_id" in result) ||
+        typeof result.run_id !== "string" ||
+        !("questions" in result) ||
+        !Array.isArray(result.questions)
+      ) {
+        throw new Error("The server returned an invalid intake response.");
+      }
+      const questions = result.questions.filter(
+        (question): question is IntakeQuestion =>
+          typeof question === "object" &&
+          question !== null &&
+          "id" in question &&
+          typeof question.id === "string" &&
+          "question" in question &&
+          typeof question.question === "string" &&
+          "default" in question &&
+          typeof question.default === "string",
+      ).slice(0, 5);
+      const runId = result.run_id;
+      window.sessionStorage.setItem(PENDING_INTAKE_KEY, runId);
+      setIntakeRunId(runId);
+      setIntakeQuestions(questions);
+      setIntakeAnswers(
+        Object.fromEntries(questions.map((question) => [question.id, question.default])),
+      );
+
+      if (questions.length === 0) {
+        await submitIntakeAnswers(true, runId);
+      } else {
+        setSubmitting(false);
+      }
+    } catch (err) {
+      setSubmitError(err instanceof Error ? err.message : "Failed to prepare intake");
+      setUseDefaultsAvailable(true);
+      setSubmitting(false);
+    }
+  };
+
+  const submitIntakeAnswers = async (skipped: boolean, runId = intakeRunId) => {
+    if (!runId) throw new Error("No intake run is waiting for answers.");
+    setSubmitting(true);
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 120_000);
+    let response: Response;
+    try {
+      response = await fetch(`${API_BASE}/intake/answers`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          run_id: runId,
+          answers: skipped
+            ? Object.fromEntries(intakeQuestions.map((question) => [question.id, question.default]))
+            : intakeAnswers,
+          skipped,
+        }),
+        signal: controller.signal,
+      });
+    } finally {
+      window.clearTimeout(timeout);
+    }
+    if (!response.ok) {
+      throw new Error("Could not submit intake answers. Use defaults to continue.");
+    }
+    const result: unknown = await response.json();
+    if (typeof result !== "object" || result === null || !("run_id" in result)) {
+      throw new Error("The server returned an invalid run response.");
+    }
+    window.sessionStorage.removeItem(PENDING_INTAKE_KEY);
+    navigate(`/build/${runId}`);
+  };
+
+  const handleUseDefaults = async () => {
+    setSubmitting(true);
+    setSubmitError(null);
+    try {
+      if (intakeRunId) {
+        await submitIntakeAnswers(true);
+        return;
+      }
       const res = await startBuild({
         brief: briefText,
         builderModel: builderModel || undefined,
@@ -212,22 +352,9 @@ export default function Brief() {
         reviewRequirements: reviewReqs,
         files,
       });
-
-      // Show server-side duplicate file warnings before navigating
-      const skippedDuplicates = res.duplicate_files_skipped ?? [];
-      if (skippedDuplicates.length) {
-        setFileWarnings((prev) => [
-          ...prev,
-          ...skippedDuplicates.map(
-            (n: string) =>
-              `${n}: Duplicate skipped by server (same base document already ingested)`,
-          ),
-        ]);
-      }
-
       navigate(`/build/${res.run_id}`);
     } catch (err) {
-      setSubmitError(err instanceof Error ? err.message : "Failed to ignite build");
+      setSubmitError(err instanceof Error ? err.message : "Could not continue with defaults.");
       setSubmitting(false);
     }
   };
@@ -305,16 +432,6 @@ export default function Brief() {
             }}
             accept={[".pdf", ".csv", ".docx", ".txt", ".md"]}
           />
-
-          {getBriefFileWarnings(briefText, files).map((warning) => (
-            <p
-              key={warning}
-              role="status"
-              className="border border-ink p-3 bg-paper font-mono text-11 text-ember-text"
-            >
-              Warning: {warning}
-            </p>
-          ))}
 
           {/* Warnings */}
           {fileWarnings.length > 0 && (
@@ -476,6 +593,47 @@ export default function Brief() {
           </label>
         </div>
 
+        {intakeQuestions.length > 0 && (
+          <section
+            aria-label="Intake questions"
+            className="border-2 border-ink p-5 bg-paper flex flex-col gap-5"
+          >
+            <h2 className="font-mono font-bold text-13 uppercase tracking-widest">
+              Intake questions
+            </h2>
+            {intakeQuestions.map((question, index) => (
+              <Field
+                key={question.id}
+                letter={String(index + 1)}
+                label={question.question}
+                hint={`${question.why}${question.why ? " " : ""}Default: ${question.default || "(none)"}`}
+              >
+                <input
+                  type="text"
+                  value={intakeAnswers[question.id] ?? question.default}
+                  onChange={(event) =>
+                    setIntakeAnswers((current) => ({
+                      ...current,
+                      [question.id]: event.target.value,
+                    }))
+                  }
+                  className="w-full p-3 border-2 border-ink font-mono text-14 bg-surface text-ink"
+                />
+              </Field>
+            ))}
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={submitting}
+              onClick={() => {
+                void handleUseDefaults();
+              }}
+            >
+              Skip, use defaults
+            </Button>
+          </section>
+        )}
+
         {/* Errors */}
         {submitError && (
           <div
@@ -485,16 +643,32 @@ export default function Brief() {
             {submitError}
           </div>
         )}
+        {submitError && useDefaultsAvailable && (
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={submitting}
+            onClick={() => {
+              void handleUseDefaults();
+            }}
+          >
+            Use defaults
+          </Button>
+        )}
 
         {/* Submit */}
         <div className="flex flex-col gap-2 pt-4">
           <Button
             type="submit"
-            disabled={!briefValid || submitting}
+            disabled={(!briefValid && !intakeRunId) || submitting}
             variant="primary"
             className="w-full text-14 py-4"
           >
-            {submitting ? "Igniting Build..." : "Ignite build →"}
+            {submitting
+              ? "Preparing intake..."
+              : intakeRunId
+                ? "Continue with answers →"
+                : "Ignite build →"}
           </Button>
 
           {!briefValid && (
