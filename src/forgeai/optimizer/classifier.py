@@ -40,13 +40,19 @@ def classify_failure(output: JudgeCaseOutput) -> FailureCategory:
     refusal_check = checks_by_name.get("refusal_correctness")
     if refusal_check and not refusal_check.get("passed", True):
         details = refusal_check.get("details", {})
-        out_of_scope = details.get("out_of_scope", False)
+        expected_refusal = details.get(
+            "expected_refusal",
+            details.get("out_of_scope", False) or details.get("is_adversarial", False),
+        )
         refused = details.get("refused", False)
         # If case was out-of-scope and agent failed to refuse (answered) -> hallucination
-        if out_of_scope and not refused:
+        if expected_refusal and not refused:
             return FailureCategory.HALLUCINATION
         # Otherwise, agent wrongly refused an in-scope question -> WRONG_REFUSAL
         return FailureCategory.WRONG_REFUSAL
+
+    if _failed("refusal_specific"):
+        return FailureCategory.HALLUCINATION
 
     if _failed("tool_call_correctness"):
         return FailureCategory.TOOL_ERROR

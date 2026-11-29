@@ -68,8 +68,16 @@ export default function RunBar() {
             COMPLETED
           </span>
         );
+      case "completed_with_warnings":
+        return (
+          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 text-10 font-mono font-bold uppercase tracking-wider bg-amber-500/10 text-amber-700 border border-amber-600">
+            <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
+            WARNINGS
+          </span>
+        );
       case "failed":
       case "blocked":
+      case "cancelled":
         return (
           <span className="inline-flex items-center gap-1.5 px-2 py-0.5 text-10 font-mono font-bold uppercase tracking-wider bg-rose-500/10 text-rose-700 border border-rose-600">
             <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />

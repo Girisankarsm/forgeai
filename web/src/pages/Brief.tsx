@@ -1,6 +1,6 @@
-import React, { useState, useId } from "react";
+import React, { useEffect, useRef, useState, useId } from "react";
 import { useNavigate } from "react-router-dom";
-import { startBuild } from "../api/client";
+import { getBuildConfig, startBuild } from "../api/client";
 import Button from "../ui/Button";
 import Dropzone, { DroppedFile } from "../ui/Dropzone";
 import Field from "../ui/Field";
@@ -22,29 +22,114 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+function getFileKey(file: File): string {
+  return `${file.name}\u0000${file.size}\u0000${file.lastModified}`;
+}
+
+function hasDuplicateSuffix(name: string): boolean {
+  return /\s\(\d+\)(?=\.[^.]+$|$)/i.test(name);
+}
+
+function readFileBytes(file: File): Promise<Uint8Array> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(reader.error ?? new Error("File content could not be read."));
+    reader.onabort = () => reject(new Error("File content reading was interrupted."));
+    reader.onload = () => {
+      if (reader.result instanceof ArrayBuffer) {
+        resolve(new Uint8Array(reader.result));
+      } else {
+        reject(new Error("File content was not returned as bytes."));
+      }
+    };
+    reader.readAsArrayBuffer(file);
+  });
+}
+
+function bytesEqual(left: Uint8Array, right: Uint8Array): boolean {
+  return left.length === right.length && left.every((byte, index) => byte === right[index]);
+}
+
+function getBriefFileWarnings(brief: string, files: File[]): string[] {
+  const isHrBrief = /\b(?:hr|human resources|employees?|leave|payroll|benefits?)\b/i.test(brief);
+  const isSupplyBrief =
+    /\b(?:ship|spares?|procurement|supplier|catalog(?:ue)?|parts?|inventory)\b/i.test(brief);
+  const catalogueFiles = files.filter((file) =>
+    /\b(?:supplier|catalog(?:ue)?|spares?|parts?|stock|inventory)\b/i.test(
+      file.name.replace(/[_-]+/g, " "),
+    ),
+  );
+  const hrFiles = files.filter((file) =>
+    /\b(?:hr|leave|benefits?|employees?|payroll|compensation)\b/i.test(
+      file.name.replace(/[_-]+/g, " "),
+    ),
+  );
+  const warnings: string[] = [];
+
+  if (isHrBrief && catalogueFiles.length > 0) {
+    warnings.push(
+      `Possible document mismatch: this HR-focused brief includes supplier/catalogue file(s): ${catalogueFiles.map((file) => file.name).join(", ")}.`,
+    );
+  }
+  if (isSupplyBrief && hrFiles.length > 0) {
+    warnings.push(
+      `Possible document mismatch: this supply-focused brief includes HR-policy file(s): ${hrFiles.map((file) => file.name).join(", ")}.`,
+    );
+  }
+  return warnings;
+}
+
 export default function Brief() {
   const navigate = useNavigate();
   const runIdSeed = useId().replace(/[:]/g, "").slice(0, 6);
 
   const [briefText, setBriefText] = useState("");
   const [files, setFiles] = useState<File[]>([]);
+  const filesRef = useRef<File[]>([]);
+  const fileContentsRef = useRef(new Map<string, { name: string; bytes: Uint8Array }>());
   const [fileWarnings, setFileWarnings] = useState<string[]>([]);
-  const [builderModel, setBuilderModel] = useState("llama3.1:8b");
-  const [judgeModel, setJudgeModel] = useState("qwen2.5:7b");
-  const [budgetTokens, setBudgetTokens] = useState(200000);
-  const [maxRounds, setMaxRounds] = useState(3);
+  const [availableModels, setAvailableModels] = useState<string[]>([]);
+  const [builderModel, setBuilderModel] = useState("");
+  const [judgeModel, setJudgeModel] = useState("");
+  const [budgetTokens, setBudgetTokens] = useState<number | null>(null);
+  const [maxRounds, setMaxRounds] = useState<number | null>(null);
+  const [configError, setConfigError] = useState<string | null>(null);
   const [reviewReqs, setReviewReqs] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
+  useEffect(() => {
+    let active = true;
+    getBuildConfig()
+      .then((config) => {
+        if (!active) return;
+        const models = Array.from(
+          new Set([...config.available_models, config.builder_model, config.judge_model]),
+        );
+        setAvailableModels(models);
+        setBuilderModel(config.builder_model);
+        setJudgeModel(config.judge_model);
+        setBudgetTokens(config.budget_tokens);
+        setMaxRounds(config.max_rounds);
+      })
+      .catch(() => {
+        if (active) setConfigError("Model choices are unavailable; server defaults will be used.");
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   // Validation
   const briefValid = briefText.trim().length >= 10;
-  const sameFamilyWarning = getModelFamily(builderModel) === getModelFamily(judgeModel);
+  const sameFamilyWarning =
+    Boolean(builderModel && judgeModel) &&
+    getModelFamily(builderModel) === getModelFamily(judgeModel);
 
-  const handleFilesDropped = (droppedList: DroppedFile[]) => {
+  const handleFilesDropped = async (droppedList: DroppedFile[]) => {
     const newFiles: File[] = [];
     const warnings: string[] = [];
-    const seenNames = new Set(files.map((f) => f.name.toLowerCase()));
+    const seenNames = new Set(filesRef.current.map((file) => file.name.toLowerCase()));
 
     for (const d of droppedList) {
       const f = d.file;
@@ -62,17 +147,52 @@ export default function Brief() {
         warnings.push(`${f.name}: Duplicate file already added`);
         continue;
       }
+      if (hasDuplicateSuffix(f.name)) {
+        warnings.push(`${f.name}: Duplicate-looking filename skipped`);
+        continue;
+      }
+
+      let bytes: Uint8Array | undefined;
+      try {
+        bytes = await readFileBytes(f);
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : "unknown file-read error";
+        warnings.push(`${f.name}: Could not check duplicate content (${detail}); file was added`);
+      }
+      if (
+        filesRef.current.some((file) => file.name.toLowerCase() === lower) ||
+        seenNames.has(lower)
+      ) {
+        warnings.push(`${f.name}: Duplicate file already added`);
+        continue;
+      }
+      const matchingContent = bytes
+        ? Array.from(fileContentsRef.current.values()).find((entry) => bytesEqual(entry.bytes, bytes))
+        : undefined;
+      if (matchingContent) {
+        warnings.push(`${f.name}: Duplicate content matches ${matchingContent.name}; file skipped`);
+        continue;
+      }
 
       seenNames.add(lower);
       newFiles.push(f);
+      if (bytes) {
+        fileContentsRef.current.set(getFileKey(f), { name: f.name, bytes });
+      }
     }
 
-    setFiles((prev) => [...prev, ...newFiles]);
+    if (newFiles.length > 0) {
+      filesRef.current = [...filesRef.current, ...newFiles];
+      setFiles(filesRef.current);
+    }
     setFileWarnings(warnings);
   };
 
   const removeFile = (index: number) => {
-    setFiles((prev) => prev.filter((_, i) => i !== index));
+    const removed = filesRef.current[index];
+    filesRef.current = filesRef.current.filter((_, currentIndex) => currentIndex !== index);
+    if (removed) fileContentsRef.current.delete(getFileKey(removed));
+    setFiles(filesRef.current);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -85,10 +205,10 @@ export default function Brief() {
     try {
       const res = await startBuild({
         brief: briefText,
-        builderModel,
-        judgeModel,
-        budgetTokens,
-        maxRounds,
+        builderModel: builderModel || undefined,
+        judgeModel: judgeModel || undefined,
+        budgetTokens: budgetTokens ?? undefined,
+        maxRounds: maxRounds ?? undefined,
         reviewRequirements: reviewReqs,
         files,
       });
@@ -99,7 +219,8 @@ export default function Brief() {
         setFileWarnings((prev) => [
           ...prev,
           ...skippedDuplicates.map(
-            (n: string) => `${n}: Duplicate skipped by server (same base document already ingested)`
+            (n: string) =>
+              `${n}: Duplicate skipped by server (same base document already ingested)`,
           ),
         ]);
       }
@@ -122,9 +243,9 @@ export default function Brief() {
           One paragraph in. A cross-examined agent out.
         </h1>
         <p className="font-mono text-14 text-ink-soft leading-relaxed">
-          Autonomously synthesizes requirements, profiles documentation, determines
-          chunking parameters, generates evaluation suites, tests retrieval, and
-          refines prompts with critic-optimizer iterations.
+          Autonomously synthesizes requirements, profiles documentation, determines chunking
+          parameters, generates evaluation suites, tests retrieval, and refines prompts with
+          critic-optimizer iterations.
         </p>
 
         <div className="border-2 border-ink p-5 bg-surface flex flex-col gap-2">
@@ -132,8 +253,8 @@ export default function Brief() {
             Guaranteed Reliability
           </span>
           <p className="font-mono text-13 text-ink-soft leading-normal">
-            Deterministic groundability guards prevent hallucinating answers for unsupported
-            topics. Tool choices are validated against required evidence before agent generation.
+            Deterministic groundability guards prevent hallucinating answers for unsupported topics.
+            Tool choices are validated against required evidence before agent generation.
           </p>
         </div>
       </div>
@@ -178,16 +299,40 @@ export default function Brief() {
             Upload policies, catalogues, tables, or documentation (PDF, CSV, DOCX, TXT, MD).
           </p>
 
-          <Dropzone onFiles={handleFilesDropped} accept={[".pdf", ".csv", ".docx", ".txt", ".md"]} />
+          <Dropzone
+            onFiles={(droppedList) => {
+              void handleFilesDropped(droppedList);
+            }}
+            accept={[".pdf", ".csv", ".docx", ".txt", ".md"]}
+          />
+
+          {getBriefFileWarnings(briefText, files).map((warning) => (
+            <p
+              key={warning}
+              role="status"
+              className="border border-ink p-3 bg-paper font-mono text-11 text-ember-text"
+            >
+              Warning: {warning}
+            </p>
+          ))}
 
           {/* Warnings */}
           {fileWarnings.length > 0 && (
-            <div className="border border-ink p-3 bg-paper font-mono text-11 text-ember-text flex flex-col gap-1">
-              {fileWarnings.map((w, idx) => (
-                <div key={idx}>⚠ {w}</div>
+            <div
+              role="status"
+              aria-live="polite"
+              className="border border-ink p-3 bg-paper font-mono text-11 text-ember-text flex flex-col gap-1"
+            >
+              {fileWarnings.map((warning, idx) => (
+                <div key={idx}>Warning: {warning}</div>
               ))}
             </div>
           )}
+
+          <p role="status" aria-live="polite" className="font-mono text-11 text-ink">
+            {files.length} document{files.length === 1 ? "" : "s"} selected:{" "}
+            {files.length > 0 ? files.map((file) => file.name).join(", ") : "none"}
+          </p>
 
           {/* File chips */}
           {files.length > 0 && (
@@ -199,9 +344,7 @@ export default function Brief() {
                   className="flex items-center justify-between p-3 border-2 border-ink bg-paper font-mono text-11"
                 >
                   <div className="flex items-center gap-3 truncate">
-                    <span className="font-bold text-ink uppercase">
-                      {f.name.split(".").pop()}
-                    </span>
+                    <span className="font-bold text-ink uppercase">{f.name.split(".").pop()}</span>
                     <span className="truncate text-ink">{f.name}</span>
                     <span className="text-ink-soft shrink-0">({formatBytes(f.size)})</span>
                   </div>
@@ -228,12 +371,15 @@ export default function Brief() {
           <select
             value={builderModel}
             onChange={(e) => setBuilderModel(e.target.value)}
+            disabled={availableModels.length === 0}
             className="w-full p-3 border-2 border-ink font-mono text-14 bg-paper text-ink"
           >
-            <option value="llama3.1:8b">llama3.1:8b (Meta Llama 3.1)</option>
-            <option value="qwen2.5:7b">qwen2.5:7b (Alibaba Qwen 2.5)</option>
-            <option value="mistral-nemo:12b">mistral-nemo:12b (Mistral AI)</option>
-            <option value="deepseek-r1:8b">deepseek-r1:8b (DeepSeek)</option>
+            {availableModels.length === 0 && <option value="">Using server default</option>}
+            {availableModels.map((model) => (
+              <option key={model} value={model}>
+                {model}
+              </option>
+            ))}
           </select>
         </Field>
 
@@ -247,13 +393,23 @@ export default function Brief() {
             <select
               value={judgeModel}
               onChange={(e) => setJudgeModel(e.target.value)}
+              disabled={availableModels.length === 0}
               className="w-full p-3 border-2 border-ink font-mono text-14 bg-paper text-ink"
             >
-              <option value="qwen2.5:7b">qwen2.5:7b (Alibaba Qwen 2.5)</option>
-              <option value="llama3.1:8b">llama3.1:8b (Meta Llama 3.1)</option>
-              <option value="phi4:14b">phi4:14b (Microsoft Phi-4)</option>
+              {availableModels.length === 0 && <option value="">Using server default</option>}
+              {availableModels.map((model) => (
+                <option key={model} value={model}>
+                  {model}
+                </option>
+              ))}
             </select>
           </Field>
+
+          {configError && (
+            <p role="status" className="font-mono text-11 text-ink-soft">
+              {configError}
+            </p>
+          )}
 
           {sameFamilyWarning && (
             <div
@@ -271,7 +427,7 @@ export default function Brief() {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           <Field
             letter="E"
-            label={`Token Budget: ${budgetTokens.toLocaleString()}`}
+            label={`Token Budget: ${budgetTokens?.toLocaleString() ?? "Loading…"}`}
             hint="Maximum tokens allocated across all rounds."
           >
             <input
@@ -279,14 +435,15 @@ export default function Brief() {
               min={10000}
               max={200000}
               step={5000}
-              value={budgetTokens}
+              value={budgetTokens ?? 0}
+              disabled={budgetTokens === null}
               onChange={(e) => setBudgetTokens(Number(e.target.value))}
               className="w-full accent-ember cursor-pointer"
             />
           </Field>
 
           <Field
-            label={`Max Rounds: ${maxRounds}`}
+            label={`Max Rounds: ${maxRounds ?? "Loading…"}`}
             hint="Maximum optimizer-critic iterations."
           >
             <input
@@ -294,7 +451,8 @@ export default function Brief() {
               min={1}
               max={3}
               step={1}
-              value={maxRounds}
+              value={maxRounds ?? 0}
+              disabled={maxRounds === null}
               onChange={(e) => setMaxRounds(Number(e.target.value))}
               className="w-full accent-ember cursor-pointer"
             />
@@ -310,14 +468,20 @@ export default function Brief() {
             onChange={(e) => setReviewReqs(e.target.checked)}
             className="w-5 h-5 border-2 border-ink rounded-none accent-ember cursor-pointer"
           />
-          <label htmlFor="review-reqs-cb" className="font-mono text-11 uppercase font-bold tracking-widest cursor-pointer">
+          <label
+            htmlFor="review-reqs-cb"
+            className="font-mono text-11 uppercase font-bold tracking-widest cursor-pointer"
+          >
             Review requirements before building (Human Checkpoint)
           </label>
         </div>
 
         {/* Errors */}
         {submitError && (
-          <div role="alert" className="border-2 border-ink p-4 bg-paper font-mono text-11 text-ember-text">
+          <div
+            role="alert"
+            className="border-2 border-ink p-4 bg-paper font-mono text-11 text-ember-text"
+          >
             {submitError}
           </div>
         )}

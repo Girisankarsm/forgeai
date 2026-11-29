@@ -14,7 +14,7 @@ async function saveStep0Screenshot(page: import("@playwright/test").Page, name: 
 test.describe("Persistent Active Run & Chat Persistence", () => {
   test.beforeEach(async ({ page }) => {
     // Clear storage before each test
-    await page.goto("http://localhost:5173/");
+    await page.goto("/");
     await page.evaluate(() => {
       localStorage.clear();
       sessionStorage.clear();
@@ -24,7 +24,7 @@ test.describe("Persistent Active Run & Chat Persistence", () => {
   test("Run bar persists and top tabs preserve active run ID", async ({ page }) => {
     const navigation = page.getByRole("navigation", { name: "Main navigation" });
     // 1. Visit build page with runId
-    await page.goto(`http://localhost:5173/build/${RUN_ID}`);
+    await page.goto(`/build/${RUN_ID}`);
 
     // Run bar should appear
     const runBar = page.getByRole("region", { name: "Active Run Bar" });
@@ -60,10 +60,10 @@ test.describe("Persistent Active Run & Chat Persistence", () => {
   });
 
   test("Run bar shows two open runs", async ({ page }) => {
-    await page.goto(`http://localhost:5173/build/${RUN_ID}`);
+    await page.goto(`/build/${RUN_ID}`);
     const runBar = page.getByRole("region", { name: "Active Run Bar" });
     await expect(runBar).toContainText(RUN_ID);
-    await page.goto(`http://localhost:5173/build/${SECOND_RUN_ID}`);
+    await page.goto(`/build/${SECOND_RUN_ID}`);
 
     await expect(runBar).toBeVisible();
     await expect(runBar.locator('button[title^="Switch to"]')).toHaveCount(2);
@@ -97,7 +97,7 @@ test.describe("Persistent Active Run & Chat Persistence", () => {
       });
     });
 
-    await page.goto(`http://localhost:5173/build/${replayRunId}`);
+    await page.goto(`/build/${replayRunId}`);
     await expect(page.getByText("Catch-up event 1")).toBeVisible();
 
     await page.getByRole("link", { name: /01 Brief/i }).click();
@@ -111,11 +111,11 @@ test.describe("Persistent Active Run & Chat Persistence", () => {
 
   test("Redirects empty tab URL to active run", async ({ page }) => {
     // Prime active run
-    await page.goto(`http://localhost:5173/build/${RUN_ID}`);
+    await page.goto(`/build/${RUN_ID}`);
     await expect(page.getByRole("region", { name: "Active Run Bar" })).toBeVisible();
 
     // Navigate to bare /talk without runId
-    await page.goto("http://localhost:5173/talk");
+    await page.goto("/talk");
     // Should auto-redirect to /talk/${RUN_ID}
     await expect(page).toHaveURL(new RegExp(`/talk/${RUN_ID}`));
   });
@@ -125,7 +125,7 @@ test.describe("Persistent Active Run & Chat Persistence", () => {
     // Accept dialogs automatically
     page.on("dialog", (dialog) => dialog.accept());
 
-    await page.goto(`http://localhost:5173/talk/${RUN_ID}`);
+    await page.goto(`/talk/${RUN_ID}`);
     const input = page.getByLabel("Message input");
     await expect(input).toBeVisible();
 
@@ -187,7 +187,7 @@ test.describe("Persistent Active Run & Chat Persistence", () => {
   });
 
   test("Close run button clears store and navigates to Brief page", async ({ page }) => {
-    await page.goto(`http://localhost:5173/build/${RUN_ID}`);
+    await page.goto(`/build/${RUN_ID}`);
     const runBar = page.getByRole("region", { name: "Active Run Bar" });
     await expect(runBar).toBeVisible();
 

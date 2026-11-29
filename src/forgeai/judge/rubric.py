@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import json
 import logging
-import time
 from pathlib import Path
 from typing import Any
 
@@ -12,11 +10,16 @@ from pydantic import BaseModel, Field, ValidationError
 
 from forgeai.judge.types import JudgeCaseInput
 from forgeai.llm.base import LLMClient, Message
+from forgeai.llm.tracing import traced_complete
+from forgeai.settings import get_settings
 
 log = logging.getLogger(__name__)
 
 RUBRIC_PROMPT_TEMPLATE = (
     Path(__file__).resolve().parents[3] / "prompts" / "judge_rubric.md"
+).read_text(encoding="utf-8")
+JUDGE_SYSTEM_PROMPT = (
+    Path(__file__).resolve().parents[3] / "prompts" / "judge_system.md"
 ).read_text(encoding="utf-8")
 
 
@@ -56,8 +59,12 @@ async def judge_with_rubric(
     *,
     model: str,
     run_dir: Path | None = None,
+    iteration: int = 0,
+    positions: int = 2,
 ) -> tuple[float, dict[str, Any]]:
     """Score the candidate twice with order swapped and retain every raw response."""
+    if positions not in (1, 2):
+        raise ValueError("Judge positions must be one or two.")
     candidate = case.actual_answer or ""
     reference = case.expected_answer
     if not reference:
@@ -82,65 +89,39 @@ async def judge_with_rubric(
     errors: dict[str, str] = {}
     prompt_tokens = 0
     completion_tokens = 0
+    role_config = get_settings().role_config("judge")
 
-    for template, label in orders:
+    for template, label in orders[:positions]:
         prompt = RUBRIC_PROMPT_TEMPLATE.format(
             question=case.question,
             answer_order=template.format(candidate=candidate, reference=reference),
         )
         messages = [
-            Message(
-                role="system",
-                content="You are a strict, neutral evaluation judge. Return only valid JSON.",
-            ),
+            Message(role="system", content=JUDGE_SYSTEM_PROMPT),
             Message(role="user", content=prompt),
         ]
-        started = time.perf_counter()
         try:
-            response = await llm.complete(
+            response = await traced_complete(
+                llm,
                 messages,
                 model=model,
-                temperature=0.0,
+                temperature=role_config.temperature,
+                timeout=role_config.timeout,
+                stage="judge",
+                role="judge",
+                run_dir=run_dir,
+                extra={"iteration": iteration, "case_id": case.case_id, "position": label},
                 response_format=RubricScores,
             )
-            elapsed_ms = (time.perf_counter() - started) * 1000
             prompt_tokens += response.prompt_tokens
             completion_tokens += response.completion_tokens
             raw_outputs[label] = response.content
-            if run_dir is not None:
-                trace_entry = {
-                    "ts": time.time(),
-                    "stage": "judge",
-                    "model": model,
-                    "prompt_tokens": response.prompt_tokens,
-                    "completion_tokens": response.completion_tokens,
-                    "latency_ms": elapsed_ms,
-                    "outcome": "response",
-                    "case_id": case.case_id,
-                    "position": label,
-                }
-                with (run_dir / "trace.jsonl").open("a", encoding="utf-8") as trace:
-                    trace.write(json.dumps(trace_entry) + "\n")
             parsed_scores.append(RubricScores.model_validate_json(response.content))
         except ValidationError as exc:
             errors[label] = str(exc)
         except Exception as exc:
             errors[label] = str(exc)
             raw_outputs.setdefault(label, "")
-            if run_dir is not None:
-                trace_entry = {
-                    "ts": time.time(),
-                    "stage": "judge",
-                    "model": model,
-                    "prompt_tokens": 0,
-                    "completion_tokens": 0,
-                    "latency_ms": (time.perf_counter() - started) * 1000,
-                    "outcome": f"error:{type(exc).__name__}",
-                    "case_id": case.case_id,
-                    "position": label,
-                }
-                with (run_dir / "trace.jsonl").open("a", encoding="utf-8") as trace:
-                    trace.write(json.dumps(trace_entry) + "\n")
 
     if errors:
         log.warning("Rubric judge unavailable for %s: %s", case.case_id, errors)
@@ -153,19 +134,23 @@ async def judge_with_rubric(
             "completion_tokens": completion_tokens,
         }
 
-    score_before_penalty = sum(_scores_to_float(scores) for scores in parsed_scores) / len(
-        parsed_scores
+    score_before_penalty = (
+        sum(_scores_to_float(scores) for scores in parsed_scores) / len(parsed_scores)
     )
     penalty = _length_penalty(candidate, reference)
     score = score_before_penalty * penalty
     return score, {
         "score_candidate_first": _scores_to_float(parsed_scores[0]),
-        "score_reference_first": _scores_to_float(parsed_scores[1]),
+        "score_reference_first": (
+            _scores_to_float(parsed_scores[1]) if len(parsed_scores) > 1 else None
+        ),
         "avg_before_penalty": score_before_penalty,
         "length_penalty": penalty,
         "final_rubric_score": score,
         "reasoning_candidate_first": parsed_scores[0].reasoning,
-        "reasoning_reference_first": parsed_scores[1].reasoning,
+        "reasoning_reference_first": (
+            parsed_scores[1].reasoning if len(parsed_scores) > 1 else None
+        ),
         "raw_output": raw_outputs,
         "prompt_tokens": prompt_tokens,
         "completion_tokens": completion_tokens,

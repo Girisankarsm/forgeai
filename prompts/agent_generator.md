@@ -19,6 +19,9 @@ Groundability Summary:
 Available Tools:
 {{ available_tools }}
 
+Required Tools (include exactly these tools and no others):
+{{ required_tools }}
+
 ## Core Principles
 1. Never promise answers for unsupported or must-refuse topics.
 2. Refuse strictly and politely when questions fall outside scope.
@@ -36,4 +39,6 @@ Return JSON adhering to AgentDefinition schema:
 - `hybrid_alpha`: float (0.0 - 1.0)
 - `min_score`: float (0.0 - 1.0)
 - `proposed_tools`: list of objects with `name`, `justification`, `requirement_ref`
-- `refusal_policy`: clear textual rule for when and how the agent refuses
+
+The platform supplies a structured refusal policy. Do not generate free-text
+refusal-policy content.

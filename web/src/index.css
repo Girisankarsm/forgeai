@@ -33,13 +33,200 @@ body {
   background-color: var(--paper);
   color: var(--ink);
   font-family: "JetBrains Mono", monospace;
-  font-size: 14px;
   line-height: 1.5;
+}
+
+html {
+  font-size: 14px;
+}
+
+body {
+  font-size: 0.928571rem;
+  overflow-x: clip;
+}
+
+#root {
+  min-width: 0;
+  width: 100%;
 }
 
 :focus-visible {
   outline: var(--focus-ring);
   outline-offset: var(--focus-offset);
+}
+
+.verdict-score-column {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.verdict-score-headline {
+  font-size: clamp(64px, 12vw, 160px);
+  overflow-wrap: anywhere;
+}
+
+#main-content {
+  min-width: 0;
+  padding: 2.285714rem;
+}
+
+#main-content > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+header[role="banner"] > div:first-child {
+  flex-wrap: nowrap;
+}
+
+header[role="banner"] > div:first-child > div:first-child {
+  padding: 0.857143rem 0.857143rem;
+}
+
+nav[aria-label="Main navigation"] {
+  min-width: 0;
+  height: 3.428571rem;
+  flex-wrap: nowrap;
+}
+
+nav[aria-label="Main navigation"] a {
+  height: 100%;
+  min-width: 0;
+  padding: 1.142857rem 0.857143rem;
+  white-space: nowrap;
+}
+
+[aria-label="Active Run Bar"] {
+  min-height: 3.428571rem;
+  flex-wrap: nowrap;
+  gap: 0.571429rem;
+  padding: 0.285714rem 0.857143rem;
+}
+
+[aria-label="Active Run Bar"] > div:first-child {
+  min-width: 0;
+  flex: 1 1 auto;
+  flex-wrap: nowrap;
+  gap: 0.571429rem;
+  overflow: hidden;
+}
+
+[aria-label="Active Run Bar"] > div:first-child > div:has(> span.font-bold.text-ink.tracking-wider) {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+[aria-label="Active Run Bar"] > div:first-child > div:has(> span.font-bold.text-ink.tracking-wider) > span.font-bold.text-ink.tracking-wider {
+  display: flex;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+[aria-label="Active Run Bar"] > div:first-child > div:has(> span.font-bold.text-ink.tracking-wider) > span.font-bold.text-ink.tracking-wider > span {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+[aria-label="Active Run Bar"] > div:first-child > span:not([title^="Loaded live from runs/"]) {
+  flex: 0 0 auto;
+}
+
+[aria-label="Active Run Bar"] > div:last-child {
+  flex: 0 0 auto;
+}
+
+[aria-label="Active Run Bar"] > div:last-child > button {
+  min-height: 2rem !important;
+  padding: 0.285714rem 0.571429rem !important;
+  white-space: nowrap;
+}
+
+[aria-label="Active Run Bar"] [title^="Loaded live from runs/"] {
+  display: none;
+}
+
+[role="log"] > div {
+  min-width: 0;
+}
+
+[role="log"] .max-w-2xl {
+  min-width: 0;
+  max-width: min(42rem, 90%);
+}
+
+[role="log"] [class*="px-5"][class*="py-3.5"] {
+  padding: 0.75rem 1.071429rem;
+}
+
+[role="log"] .shrink-0.w-8.h-8 {
+  width: 1.714286rem;
+  height: 1.714286rem;
+}
+
+[role="log"] .w-16.h-16 {
+  width: 3.428571rem;
+  height: 3.428571rem;
+}
+
+[role="log"] button[class*="px-2"][class*="py-0.5"] {
+  padding: 0.214286rem 0.857143rem;
+  font-size: 0.714286rem;
+  line-height: 1.2;
+}
+
+@media (max-width: 640px) {
+  #main-content {
+    padding: 1.142857rem;
+  }
+
+  header[role="banner"] > div:first-child {
+    flex-wrap: wrap;
+  }
+
+  header[role="banner"] > div:first-child > div:first-child {
+    min-height: 2.285714rem;
+    width: 100%;
+    padding: 0.285714rem 0.857143rem;
+  }
+
+  nav[aria-label="Main navigation"] {
+    display: grid;
+    flex: 0 0 100%;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    height: auto;
+    min-height: 3.428571rem;
+    width: 100%;
+  }
+
+  nav[aria-label="Main navigation"] a {
+    justify-content: center;
+    min-height: 3.428571rem;
+    padding: 0.285714rem 0.142857rem;
+    text-align: center;
+    white-space: normal;
+  }
+
+  nav[aria-label="Main navigation"] a > span:first-child {
+    display: none;
+  }
+
+  [aria-label="Active Run Bar"] > div:first-child .pr-3 {
+    display: none;
+  }
+
+  [aria-label="Active Run Bar"] > div:first-child > span:not(:has(> span.w-1\.5)):not([title^="Loaded live from runs/"]) {
+    display: none;
+  }
+
+  [aria-label="Active Run Bar"] > div:first-child {
+    gap: 0.285714rem;
+  }
+
 }
 
 /* No animations when user prefers reduced motion */
@@ -64,6 +251,17 @@ body {
   content: "█";
   color: var(--ember);
   animation: blink-cursor 1s step-end infinite;
+}
+
+.diagonal-cross {
+  background: repeating-linear-gradient(
+    45deg,
+    #111111,
+    #111111 6px,
+    #c23b00 6px,
+    #c23b00 12px
+  ) !important;
+  color: #ffffff !important;
 }
 
 @media (prefers-reduced-motion: reduce) {

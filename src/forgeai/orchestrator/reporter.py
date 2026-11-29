@@ -9,7 +9,9 @@ import json
 from pathlib import Path
 from typing import Any
 
+from forgeai.core.metrics import wilson_interval
 from forgeai.core.models import Scorecard
+from forgeai.settings import get_settings
 
 
 def generate_markdown_report(
@@ -18,10 +20,13 @@ def generate_markdown_report(
     scorecard: Scorecard | None = None,
     judge_data: dict[str, Any] | None = None,
     changelog_data: list[dict[str, Any]] | None = None,
-    builder_model: str = "llama3.1:8b",
-    judge_model: str = "qwen2.5:7b",
+    builder_model: str | None = None,
+    judge_model: str | None = None,
 ) -> str:
     """Generate an honest, brutalist Markdown report computed strictly from run artifacts."""
+    settings = get_settings()
+    builder_model = builder_model or settings.default_model
+    judge_model = judge_model or settings.judge_model
     lines: list[str] = [
         f"# FORGE/AI BUILD REPORT // {agent_name.upper()}",
         "",
@@ -66,16 +71,19 @@ def generate_markdown_report(
     # 2. Scorecard & Accuracy
     last_iter = scorecard.iterations[-1] if (scorecard and scorecard.iterations) else None
     mean_score = (
-        last_iter.score_mean if last_iter else (scorecard.final_score if scorecard else 0.0)
+        last_iter.score_mean if last_iter else (scorecard.final_mean_score if scorecard else 0.0)
     )
-    ci_lo = last_iter.score_ci_low if last_iter else 0.0
-    ci_hi = last_iter.score_ci_high if last_iter else 0.0
-    pass_rate = last_iter.pass_rate if last_iter else 0.0
+    n_passed = last_iter.n_passed if last_iter else 0
+    n_judgeable = last_iter.n_cases if last_iter else 0
+    pass_rate = (
+        n_passed / n_judgeable if n_judgeable else (scorecard.final_score if scorecard else 0.0)
+    )
+    ci_lo, ci_hi = wilson_interval(n_passed, n_judgeable)
     ci_seed = scorecard.ci_seed if scorecard else 42
     agreement = last_iter.judge_agreement if last_iter else 1.0
     unavail_cnt = last_iter.judge_unavailable_count if last_iter else 0
     eval_cases_path = run_dir / "evalset.json"
-    eval_case_count = n_cases_total = last_iter.n_cases if last_iter else 0
+    eval_case_count = n_cases_total = n_judgeable
     if eval_cases_path.exists():
         eval_data = json.loads(eval_cases_path.read_text(encoding="utf-8"))
         raw_eval_cases = eval_data.get("cases") if isinstance(eval_data, dict) else None
@@ -88,19 +96,25 @@ def generate_markdown_report(
             "",
             "## Evaluation Scorecard",
             "",
-            f"**Mean Case Score**: **{mean_score * 100}%**  ",
-            f"**Pass Rate**: **{pass_rate * 100}%** (95% Wilson CI: "
-            f"[{ci_lo * 100}%, {ci_hi * 100}%], n={last_iter.n_cases if last_iter else 0}; "
+            f"**Pass Rate**: **{pass_rate * 100:.1f}%** "
+            f"({n_passed}/{n_judgeable}; 95% Wilson CI: "
+            f"[{ci_lo * 100:.1f}%, {ci_hi * 100:.1f}%], "
             f"metadata seed={ci_seed}, not used by deterministic Wilson interval)  ",
+            f"**Mean Case Score**: **{mean_score * 100:.1f}%**  ",
             f"**Judge Agreement (Pearson r)**: `{agreement:.3f}`  ",
             "",
             "### Score Definition & Methodology",
             "Each case score combines **60% Deterministic checks** (citation grounding, tool "
             "correctness, refusal correctness, and key fact match) and **40% LLM Rubric judge** "
             "(faithfulness, completeness, conciseness, and tone evaluated with candidate/reference "
-            "position swap). Mean Case Score is the continuous mean across judgeable cases. Pass "
-            "Rate is the share of cases scoring at least 70%; its interval uses the Wilson score "
-            "method.",
+            "position swap). Out-of-scope and adversarial cases use a "
+            "refusal-specific deterministic "
+            "score: they require a refusal, no citations, no unsupported claims, and short text; "
+            "the rubric is not used for those cases. `passed` means deterministic gates pass and "
+            "the final score is at least 70% (refusal cases require all refusal-specific gates). "
+            "Pass Rate is the primary metric: passed cases divided by judgeable cases. The "
+            "Wilson interval is computed from those same counts. Mean Case Score is the "
+            "continuous mean across judgeable cases and is secondary.",
             "",
         ]
     )
@@ -112,13 +126,13 @@ def generate_markdown_report(
         )
 
     # 2b. Suspiciously-perfect warning (never hidden, always honest)
-    if mean_score >= 0.95 or eval_case_count < 20:
+    if pass_rate >= 0.95 or eval_case_count < 20:
         lines.extend(
             [
                 "",
                 "> [!WARNING]",
-                f"> **suspiciously perfect: eval set small or easy** — mean score = "
-                f"{mean_score * 100}% with "
+                f"> **suspiciously perfect: eval set small or easy** — pass rate = "
+                f"{pass_rate * 100:.1f}% with "
                 f"{eval_case_count} eval-set cases and {n_cases_total} judgeable cases. "
                 "The eval set may be too small or too easy. Consider adding more diverse, "
                 "adversarial, "
@@ -286,8 +300,11 @@ def generate_markdown_report(
             [
                 "## Optimization Change Log",
                 "",
-                "| Iteration | Before | After | Kept | Patches | Rationale |",
-                "|---|---|---|---|---|---|",
+                (
+                    "| Iteration | Before Pass Rate | After Pass Rate | Kept | Patches | "
+                    "Failures | Skipped | Note |"
+                ),
+                "|---|---:|---:|---|---|---|---|---|",
             ]
         )
         for entry in changelog_data:
@@ -302,8 +319,19 @@ def generate_markdown_report(
             patches = entry.get("patches", [])
             ops = ", ".join(p.get("op", "") for p in patches) or "none"
             rat = "; ".join(p.get("rationale", "") for p in patches if p.get("rationale")) or "-"
+            failure_counts = entry.get("per_category_failures", {})
+            failures = ", ".join(f"{key}={value}" for key, value in failure_counts.items()) or "-"
+            skipped = (
+                "; ".join(
+                    f"{case_id}: {reason}"
+                    for case_id, reason in entry.get("failure_ids_skipped", {}).items()
+                )
+                or "-"
+            )
+            note = entry.get("iteration_warning") or rat
             lines.append(
-                f"| {it} | {before * 100:.1f}% | {after * 100:.1f}% | {kept} | `{ops}` | {rat} |"
+                f"| {it} | {before * 100:.1f}% | {after * 100:.1f}% | {kept} | "
+                f"`{ops}` | {failures} | {skipped} | {note} |"
             )
         lines.append("")
 

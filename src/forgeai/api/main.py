@@ -14,26 +14,45 @@ import shutil
 import time
 import uuid
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Any, cast
 
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, ValidationError
 from sse_starlette.sse import EventSourceResponse
 
-from forgeai.core.models import AgentDefinition, Requirements
-from forgeai.llm.base import Message
+from forgeai.core.models import AgentDefinition, Requirements, RunState
+from forgeai.llm.base import LLMClient, Message
+from forgeai.llm.factory import create_llm_client
 from forgeai.llm.guard import verify_llm_production_guard
 from forgeai.llm.ollama import OllamaClient
 from forgeai.orchestrator.orchestrator import Orchestrator
 from forgeai.retrieval.hybrid import HybridRetriever
 from forgeai.runner.chat_runner import ChatRunner
-from forgeai.settings import get_settings
+from forgeai.settings import Settings, get_settings, validate_model_families
 
 log = logging.getLogger(__name__)
 
-app = FastAPI(title="ForgeAI API", version="1.0.0")
+
+def _create_llm_client(settings: Settings) -> LLMClient:
+    if settings.llm_provider == "ollama":
+        return OllamaClient(
+            base_url=settings.ollama_base_url,
+            timeout=settings.request_timeout,
+        )
+    return create_llm_client(settings)
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    get_settings()
+    yield
+
+
+app = FastAPI(title="ForgeAI API", version="1.0.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -83,21 +102,37 @@ async def _emit_event(
     )
 
 
-@app.get("/")
-async def root() -> dict[str, Any]:
-    """Root endpoint providing service status and API docs link."""
+@app.api_route("/", methods=["GET", "HEAD"])
+async def root(request: Request) -> Any:
+    """Root endpoint providing service status or redirecting browser to UI."""
+    accept = request.headers.get("accept", "")
+    web_base_url = get_settings().web_base_url
+    if "text/html" in accept and "application/json" not in accept:
+        return RedirectResponse(url=web_base_url, status_code=307)
     return {
         "status": "online",
         "service": "ForgeAI API",
         "docs": "/docs",
         "health": "/api/health",
-        "web_ui": "http://localhost:5173",
+        "web_ui": web_base_url,
     }
 
 
 @app.get("/api/health")
 async def health_check() -> dict[str, str]:
     return {"status": "ok", "version": "1.0.0"}
+
+
+@app.get("/api/config")
+async def public_config() -> dict[str, Any]:
+    settings = get_settings()
+    return {
+        "builder_model": settings.default_model,
+        "judge_model": settings.judge_model,
+        "available_models": settings.available_models,
+        "budget_tokens": settings.default_token_budget,
+        "max_rounds": settings.max_optimizer_iterations,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -130,28 +165,30 @@ async def list_runs() -> list[dict[str, Any]]:
         if scorecard_path.exists():
             try:
                 sc = json.loads(scorecard_path.read_text(encoding="utf-8"))
-                score = sc.get("final_score", 0.0)
+                iterations = sc.get("iterations", [])
+                if iterations:
+                    final_iteration = iterations[-1]
+                    n_cases = final_iteration.get("n_cases", 0)
+                    n_passed = final_iteration.get("n_passed", 0)
+                    score = n_passed / n_cases if n_cases else 0.0
+                else:
+                    score = sc.get("final_score", 0.0)
             except Exception:
                 pass
 
-        status = "pending"
+        status = "interrupted"
         builder_model = settings.default_model
         judge_model = settings.judge_model
         brief = ""
 
         if state_path.exists():
             try:
-                st = json.loads(state_path.read_text(encoding="utf-8"))
-                if st.get("blocked"):
-                    status = "blocked"
-                elif all(s.get("status") == "done" for s in st.get("stages", [])):
-                    status = "completed"
-                elif any(s.get("status") == "failed" for s in st.get("stages", [])):
-                    status = "failed"
-                elif any(s.get("status") == "running" for s in st.get("stages", [])):
-                    status = "running"
-            except Exception:
-                pass
+                status = RunState.model_validate_json(state_path.read_text(encoding="utf-8")).status
+            except (OSError, ValueError) as exc:
+                log.error("Invalid run state for %s: %s", d.name, exc)
+                raise HTTPException(
+                    status_code=500, detail=f"Run state for {d.name} is invalid."
+                ) from exc
 
         req_path = d / "requirements.json"
         if req_path.exists():
@@ -180,26 +217,40 @@ async def list_runs() -> list[dict[str, Any]]:
 @app.post("/api/runs")
 async def create_run(
     brief: str = Form(...),
-    builder_model: str = Form("llama3.1:8b"),
-    judge_model: str = Form("qwen2.5:7b"),
-    budget_tokens: int = Form(200000),
-    max_rounds: int = Form(3),
+    builder_model: str | None = Form(None),
+    judge_model: str | None = Form(None),
+    budget_tokens: int | None = Form(None),
+    max_rounds: int | None = Form(None),
     review_requirements: bool = Form(False),
     files: Annotated[list[UploadFile] | None, File()] = None,
 ) -> dict[str, Any]:
     """Create a new run folder on disk and kick off real background execution."""
-    if not 1 <= max_rounds <= 3:
-        raise HTTPException(status_code=422, detail="max_rounds must be between 1 and 3")
-    if budget_tokens < 1000:
-        raise HTTPException(status_code=422, detail="Token budget must be at least 1,000.")
-    settings = get_settings()
-    settings = settings.model_copy(
-        update={
-            "default_model": builder_model,
-            "judge_model": judge_model,
-            "max_optimizer_iterations": max_rounds,
-        }
+    base_settings = get_settings()
+    selected_builder_model = builder_model or base_settings.default_model
+    selected_judge_model = judge_model or base_settings.judge_model
+    try:
+        validate_model_families(selected_builder_model, selected_judge_model)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    selected_budget = (
+        budget_tokens if budget_tokens is not None else base_settings.default_token_budget
     )
+    selected_rounds = (
+        max_rounds if max_rounds is not None else base_settings.max_optimizer_iterations
+    )
+    if not 1 <= selected_rounds <= 3:
+        raise HTTPException(status_code=422, detail="max_rounds must be between 1 and 3")
+    if selected_budget < 1000:
+        raise HTTPException(status_code=422, detail="Token budget must be at least 1,000.")
+    settings_updates: dict[str, Any] = {
+        "default_model": selected_builder_model,
+        "judge_model": selected_judge_model,
+        "max_optimizer_iterations": selected_rounds,
+        "default_token_budget": selected_budget,
+    }
+    if builder_model is not None:
+        settings_updates["chat_model"] = None
+    settings = base_settings.model_copy(update=settings_updates)
     run_id = f"run_{int(time.time())}_{uuid.uuid4().hex[:6]}"
     run_dir = settings.run_dir(run_id)
     docs_dir = run_dir / "docs"
@@ -238,22 +289,26 @@ async def create_run(
     (run_dir / "run_config.json").write_text(
         json.dumps(
             {
-                "builder_model": builder_model,
-                "judge_model": judge_model,
-                "budget_tokens": budget_tokens,
-                "max_rounds": max_rounds,
+                "builder_model": selected_builder_model,
+                "judge_model": selected_judge_model,
+                "chat_model": settings.role_config("chat").model,
+                "provider": settings.llm_provider,
+                "budget_tokens": selected_budget,
+                "max_rounds": selected_rounds,
                 "review_requirements": review_requirements,
             },
             indent=2,
         ),
         encoding="utf-8",
     )
+    run_state = RunState(run_id=run_id)
+    (run_dir / "run_state.json").write_text(
+        run_state.model_dump_json(indent=2),
+        encoding="utf-8",
+    )
 
     # Initialize LLM Client with guard
-    llm = OllamaClient(
-        base_url=settings.ollama_base_url,
-        timeout=settings.request_timeout,
-    )
+    llm = _create_llm_client(settings)
     verify_llm_production_guard(llm)
 
     # Launch background orchestrator task
@@ -346,15 +401,32 @@ async def stream_events(
         if state_path.exists():
             state = json.loads(state_path.read_text(encoding="utf-8"))
             stage_states = state.get("stages", [])
-            is_terminal = bool(state.get("blocked")) or (
-                bool(stage_states) and all(stage.get("status") == "done" for stage in stage_states)
+            terminal_statuses = {
+                "completed",
+                "completed_with_warnings",
+                "failed",
+                "cancelled",
+                "interrupted",
+            }
+            is_terminal = (
+                state.get("status") in terminal_statuses
+                or bool(state.get("blocked"))
+                or (
+                    bool(stage_states)
+                    and all(stage.get("status") in ("done", "skipped") for stage in stage_states)
+                )
             )
             if is_terminal and (run_id not in _ACTIVE_TASKS or _ACTIVE_TASKS[run_id].done()):
                 yield {
                     "id": str(time.time()),
                     "event": "run_finished",
                     "data": json.dumps(
-                        {"status": "blocked" if state.get("blocked") else "completed"}
+                        {
+                            "status": state.get("status", "interrupted"),
+                            "failed_stage": state.get("failed_stage"),
+                            "failed_reason_code": state.get("failed_reason_code"),
+                            "failed_reason": state.get("failed_reason"),
+                        }
                     ),
                 }
                 return
@@ -376,7 +448,7 @@ async def stream_events(
                 log.warning("Discarding SSE event with invalid ID for %s", run_id)
                 continue
             yield item
-            if item.get("event") in ("run_finished", "complete"):
+            if item.get("event") in ("run_finished", "run_cancelled", "complete"):
                 break
 
     return EventSourceResponse(event_generator())
@@ -401,24 +473,36 @@ async def get_run(run_id: str) -> dict[str, Any]:
     docs_dir = run_dir / "docs"
     files = [f.name for f in docs_dir.iterdir() if f.is_file()] if docs_dir.exists() else []
 
-    status = "pending"
-    stages = state.get("stages", [])
-    if state.get("blocked"):
-        status = "blocked"
-    elif stages and all(s.get("status") == "done" for s in stages):
-        status = "completed"
-    elif any(s.get("status") == "failed" for s in stages):
-        status = "failed"
-    elif state.get("paused_at_checkpoint"):
-        status = "paused"
-    elif state.get("interrupted"):
-        status = "interrupted"
-    elif (
-        any(s.get("status") == "running" for s in stages)
-        or run_id in _ACTIVE_TASKS
-        and not _ACTIVE_TASKS[run_id].done()
-    ):
-        status = "running"
+    raw_stages: list[dict[str, Any]] = state.get("stages", [])
+    status = state.get("status", "queued")
+    failed_stage = state.get("failed_stage")
+    failed_reason_code = state.get("failed_reason_code")
+    failed_reason = state.get("failed_reason")
+
+    # Enrich the stages list with explicit statuses for the UI
+    stages_out = [
+        {
+            "name": s.get("name"),
+            "status": s.get("status", "pending"),
+            "error": s.get("error"),
+            "error_code": s.get("error_code"),
+            "degradation_reason": s.get("degradation_reason"),
+        }
+        for s in raw_stages
+    ]
+
+    # Agent name from agent_v0.json or agent_final.json
+    agent_name: str | None = None
+    for agent_file in ("agent_v0.json", "agent_final.json"):
+        agent_path = run_dir / agent_file
+        if agent_path.exists():
+            try:
+                agent_data = json.loads(agent_path.read_text(encoding="utf-8"))
+                agent_name = agent_data.get("name") or agent_data.get("agent_name")
+                if agent_name:
+                    break
+            except (json.JSONDecodeError, OSError):
+                pass
 
     has_agent = (run_dir / "agent_final.json").exists()
     approval_path = run_dir / "approval.json"
@@ -439,8 +523,13 @@ async def get_run(run_id: str) -> dict[str, Any]:
     return {
         "run_id": run_id,
         "state": state,
+        "stages": stages_out,
         "files": files,
         "status": status,
+        "failed_stage": failed_stage,
+        "failed_reason_code": failed_reason_code,
+        "failed_reason": failed_reason,
+        "agent_name": agent_name,
         "hasAgent": has_agent,
         "approved": approved,
         "budget_tokens": config.get("budget_tokens", 200000),
@@ -475,6 +564,7 @@ async def approve_run_checkpoint(run_id: str) -> dict[str, str]:
                 {
                     "timestamp": approval["approved_at"],
                     "event": "human_approval",
+                    "role": "builder",
                     "data": {"reviewer": "human"},
                 }
             )
@@ -491,10 +581,129 @@ async def cancel_run(run_id: str) -> dict[str, str]:
         raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
 
     (run_dir / "cancelled.flag").write_text("cancelled", encoding="utf-8")
+    state_path = run_dir / "run_state.json"
+    if state_path.exists():
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+    else:
+        state = {"run_id": run_id, "stages": []}
+    for stage in state.get("stages", []):
+        if stage.get("status") == "running":
+            stage["status"] = "pending"
+    state.update(
+        {
+            "cancelled": True,
+            "status": "cancelled",
+            "failed_reason_code": "user_cancelled",
+            "failed_reason": "Run cancelled by user.",
+        }
+    )
+    state_path.write_text(json.dumps(state, indent=2), encoding="utf-8")
     if run_id in _ACTIVE_TASKS:
         _ACTIVE_TASKS[run_id].cancel()
-    await _emit_event(run_id, "run_cancelled", {"run_id": run_id})
+    await _emit_event(
+        run_id,
+        "run_cancelled",
+        {
+            "run_id": run_id,
+            "status": "cancelled",
+            "reason_code": "user_cancelled",
+            "message": "Run cancelled by user.",
+        },
+    )
     return {"status": "cancelled", "run_id": run_id}
+
+
+@app.post("/api/runs/{run_id}/retry")
+async def retry_run_from_stage(run_id: str, from_stage: str | None = None) -> dict[str, str]:
+    """Retry a failed run from the given stage (or the first failed stage)."""
+    settings = get_settings()
+    run_dir = _run_path(run_id)
+    if not run_dir.exists():
+        raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
+    if run_id in _ACTIVE_TASKS and not _ACTIVE_TASKS[run_id].done():
+        raise HTTPException(status_code=409, detail="Run is already active.")
+
+    state_path = run_dir / "run_state.json"
+    if not state_path.exists():
+        raise HTTPException(status_code=409, detail="Run has no state to retry.")
+    state: dict[str, Any] = json.loads(state_path.read_text(encoding="utf-8"))
+
+    # Determine which stage to retry from
+    stages: list[dict[str, Any]] = state.get("stages", [])
+    retry_from = from_stage
+    if not retry_from:
+        for s in stages:
+            if s.get("status") == "failed":
+                retry_from = s.get("name")
+                break
+    if not retry_from:
+        raise HTTPException(status_code=409, detail="No failed stage found to retry from.")
+
+    # Reset state: clear blocked flag, reset the failed stage + all subsequent stages
+    state["blocked"] = False
+    state["warn"] = False
+    state["cancelled"] = False
+    state["status"] = "queued"
+    state["failed_reason_code"] = None
+    state["failed_reason"] = None
+    found = False
+    for s in stages:
+        if s.get("name") == retry_from:
+            found = True
+        if found:
+            s["status"] = "pending"
+            s["error"] = None
+
+    if not found:
+        raise HTTPException(status_code=404, detail=f"Stage '{retry_from}' not found in run.")
+
+    state_path.write_text(json.dumps(state, indent=2), encoding="utf-8")
+    (run_dir / "cancelled.flag").unlink(missing_ok=True)
+
+    # Resume the pipeline
+    config_path = run_dir / "run_config.json"
+    config: dict[str, Any] = {}
+    if config_path.exists():
+        config_data = json.loads(config_path.read_text(encoding="utf-8"))
+        if isinstance(config_data, dict):
+            config = config_data
+    max_rounds = config.get("max_rounds", settings.max_optimizer_iterations)
+    if not isinstance(max_rounds, int) or isinstance(max_rounds, bool) or not 1 <= max_rounds <= 3:
+        max_rounds = settings.max_optimizer_iterations
+    retry_settings = settings.model_copy(
+        update={
+            "default_model": config.get("builder_model", settings.default_model),
+            "judge_model": config.get("judge_model", settings.judge_model),
+            "max_optimizer_iterations": max_rounds,
+        }
+    )
+    llm = _create_llm_client(settings)
+    verify_llm_production_guard(llm)
+
+    orchestrator = Orchestrator(
+        run_dir=run_dir,
+        llm=llm,
+        settings=retry_settings,
+        resume=True,
+        review_requirements=config.get("review_requirements", False),
+    )
+
+    async def _execute_retry() -> None:
+        try:
+            async for event in orchestrator.run():
+                await _emit_event(
+                    run_id,
+                    event.event,
+                    event.data,
+                    event_id=str(event.timestamp),
+                )
+        except Exception as exc:
+            log.exception("Retry pipeline execution failed for %s", run_id)
+            await _emit_event(run_id, "stage_failed", {"error": str(exc)})
+
+    task = asyncio.create_task(_execute_retry())
+    _ACTIVE_TASKS[run_id] = task
+    return {"status": "retrying", "run_id": run_id, "from_stage": retry_from}
 
 
 @app.post("/api/runs/{run_id}/resume")
@@ -507,6 +716,14 @@ async def resume_run(run_id: str) -> dict[str, str]:
         raise HTTPException(status_code=409, detail="Run is already active.")
 
     (run_dir / "cancelled.flag").unlink(missing_ok=True)
+    state_path = run_dir / "run_state.json"
+    if state_path.exists():
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        state["cancelled"] = False
+        state["status"] = "queued"
+        state["failed_reason_code"] = None
+        state["failed_reason"] = None
+        state_path.write_text(json.dumps(state, indent=2), encoding="utf-8")
     config_path = run_dir / "run_config.json"
     config: dict[str, Any] = {}
     if config_path.exists():
@@ -523,7 +740,7 @@ async def resume_run(run_id: str) -> dict[str, str]:
             "max_optimizer_iterations": max_rounds,
         }
     )
-    llm = OllamaClient(base_url=settings.ollama_base_url, timeout=settings.request_timeout)
+    llm = _create_llm_client(settings)
     verify_llm_production_guard(llm)
 
     orchestrator = Orchestrator(
@@ -559,6 +776,13 @@ async def get_scorecard(run_id: str) -> dict[str, Any]:
     if not path.exists():
         raise HTTPException(status_code=404, detail="Scorecard not yet generated for this run")
     scorecard = cast(dict[str, Any], json.loads(path.read_text(encoding="utf-8")))
+    iterations = scorecard.get("iterations", [])
+    if iterations:
+        final_iteration = iterations[-1]
+        n_cases = final_iteration.get("n_cases", 0)
+        n_passed = final_iteration.get("n_passed", 0)
+        scorecard["final_score"] = n_passed / n_cases if n_cases else 0.0
+        scorecard["final_mean_score"] = final_iteration.get("score_mean", 0.0)
     judge_path = run_dir / "judge_report.json"
     if judge_path.exists():
         judge_report = json.loads(judge_path.read_text(encoding="utf-8"))
@@ -602,6 +826,9 @@ async def get_scorecard(run_id: str) -> dict[str, Any]:
     optimizer_path = run_dir / "optimizer_status.json"
     if optimizer_path.exists():
         scorecard["optimizer_status"] = json.loads(optimizer_path.read_text(encoding="utf-8"))
+    eval_stats_path = run_dir / "eval_stats.json"
+    if eval_stats_path.exists():
+        scorecard["eval_stats"] = json.loads(eval_stats_path.read_text(encoding="utf-8"))
     return scorecard
 
 
@@ -800,10 +1027,7 @@ async def chat_with_agent(
     if runner_key not in _CHAT_RUNNERS:
         agent_def = AgentDefinition(**json.loads(agent_path.read_text(encoding="utf-8")))
         retriever = HybridRetriever.load(run_dir)
-        llm = OllamaClient(
-            base_url=settings.ollama_base_url,
-            timeout=settings.request_timeout,
-        )
+        llm = _create_llm_client(settings)
         verify_llm_production_guard(llm)
         run_config_path = run_dir / "run_config.json"
         run_config = (
@@ -812,11 +1036,14 @@ async def chat_with_agent(
             else {}
         )
         chat_model = run_config.get("builder_model", settings.default_model)
+        chat_model = run_config.get("chat_model", chat_model)
         runner = ChatRunner(
             definition=agent_def,
             retriever=retriever,
             client=llm,
             model=chat_model,
+            role_config=settings.role_config("chat"),
+            trace_dir=run_dir,
         )
         if session_file.exists():
             saved_records: list[dict[str, Any]] = []

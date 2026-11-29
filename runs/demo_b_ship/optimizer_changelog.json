@@ -1,0 +1,28 @@
+[
+  {
+    "iteration": 1,
+    "timestamp": "2026-11-29T12:30:57.712980Z",
+    "patches": [
+      {
+        "op": "tighten_refusal_policy",
+        "path": "refusal_policy",
+        "value": "I will refuse to answer any questions that fall outside the scope of procurement, pricing, and calculation for vessel spare parts. If you have any questions that are not related to these topics, please let me know and I will do my best to assist you. Additionally: refuse any query that does not map directly to a\nsupported topic.",
+        "targets_failure_ids": [
+          "case-025"
+        ],
+        "rationale": "Tighten refusal policy to fix 1 wrong-refusal / missed-refusal failure(s)."
+      }
+    ],
+    "score_before": 0.9235,
+    "score_after": 0.9235,
+    "per_category_delta": {
+      "wrong_refusal": 1,
+      "other": 2
+    },
+    "failure_ids_addressed": [
+      "case-025"
+    ],
+    "kept": true,
+    "rollback_reason": ""
+  }
+]

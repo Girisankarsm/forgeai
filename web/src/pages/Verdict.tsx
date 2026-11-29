@@ -4,6 +4,10 @@ import Tag from "@/ui/Tag";
 import LedgerRow from "@/ui/LedgerRow";
 import SlideOver from "@/ui/SlideOver";
 import ScoreBars from "@/ui/ScoreBars";
+import {
+  formatPercentage,
+  passRateFromCounts,
+} from "@/ui/scoreFormatting";
 import Button from "@/ui/Button";
 import SourceBadge from "@/ui/SourceBadge";
 import { API_BASE } from "@/api/client";
@@ -55,6 +59,7 @@ interface ScorecardData {
     total_cases: number;
     type_distribution: Record<string, number>;
   };
+  eval_stats: { warning: string };
 }
 
 function stringList(value: unknown): string[] {
@@ -90,6 +95,7 @@ function parseScorecard(value: unknown): ScorecardData | null {
   const rawDistribution = isJsonObject(evalSetSummary.type_distribution)
     ? evalSetSummary.type_distribution
     : {};
+  const evalStats = isJsonObject(value.eval_stats) ? value.eval_stats : {};
   return {
     run_id: jsonString(value.run_id),
     final_score: value.final_score,
@@ -108,6 +114,7 @@ function parseScorecard(value: unknown): ScorecardData | null {
         ),
       ),
     },
+    eval_stats: { warning: jsonString(evalStats.warning) },
   };
 }
 
@@ -149,6 +156,15 @@ export default function Verdict() {
   const { runId } = useParams<{ runId: string }>();
   const [loading, setLoading] = useState<boolean>(true);
   const [scorecard, setScorecard] = useState<ScorecardData | null>(null);
+  const [runInfo, setRunInfo] = useState<{
+    status?: string;
+    failed_stage?: string;
+    failed_reason_code?: string;
+    failed_reason?: string;
+    warn?: boolean;
+  } | null>(null);
+  const [retrying, setRetrying] = useState(false);
+  const [retryError, setRetryError] = useState<string | null>(null);
   const [failures, setFailures] = useState<FailureCase[]>([]);
   const [filterCategory, setFilterCategory] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState("");
@@ -161,6 +177,21 @@ export default function Verdict() {
     }
 
     setLoading(true);
+    // Fetch run status to know if the run failed or completed_with_warnings
+    fetchJson(`${API_BASE}/runs/${runId}`)
+      .then((data) => {
+        if (isJsonObject(data)) {
+          setRunInfo({
+            status: jsonString(data.status),
+            failed_stage: jsonString(data.failed_stage),
+            failed_reason_code: jsonString(data.failed_reason_code),
+            failed_reason: jsonString(data.failed_reason),
+            warn: jsonBoolean(isJsonObject(data.state) ? data.state.warn : undefined),
+          });
+        }
+      })
+      .catch(() => {});
+
     fetchJson(`${API_BASE}/runs/${runId}/scorecard`)
       .then((data) => {
         const parsed = parseScorecard(data);
@@ -205,6 +236,65 @@ export default function Verdict() {
   }
 
   if (!scorecard) {
+    if (runInfo?.status === "failed") {
+      const failedStage = runInfo.failed_stage;
+      return (
+        <div className="flex flex-col items-center justify-center py-20 gap-4 text-center max-w-xl mx-auto">
+          <SourceBadge source="empty" runId={runId} />
+          <h2 className="font-display font-black text-24 uppercase text-red-600">
+            Build Failed — Stage: {failedStage || "Unknown"}
+          </h2>
+          <div className="p-4 border-2 border-red-600 bg-red-50 text-red-900 font-mono text-12 text-left w-full whitespace-pre-wrap">
+            <strong className="block">Reason code: {runInfo.failed_reason_code || "stage_failed"}</strong>
+            {runInfo.failed_reason || "A pipeline stage encountered an error."}
+          </div>
+          {retryError && (
+            <p className="font-mono text-12 text-red-600">{retryError}</p>
+          )}
+          <div className="flex gap-3">
+            <Button
+              variant="primary"
+              disabled={retrying}
+              onClick={() => {
+                if (!runId || retrying) return;
+                setRetrying(true);
+                setRetryError(null);
+                const url = `${API_BASE}/runs/${runId}/retry${failedStage ? `?from_stage=${encodeURIComponent(failedStage)}` : ""}`;
+                fetch(url, { method: "POST" })
+                  .then((r) => {
+                    if (!r.ok) throw new Error("Retry request failed");
+                    window.location.href = `/build/${runId}`;
+                  })
+                  .catch((err: unknown) => {
+                    setRetryError(err instanceof Error ? err.message : "Retry failed");
+                    setRetrying(false);
+                  });
+              }}
+            >
+              {retrying ? "Retrying..." : `Retry from ${failedStage || "failed stage"}`}
+            </Button>
+            <Link to={`/build/${runId}`}>
+              <Button variant="secondary">View Build Stream</Button>
+            </Link>
+          </div>
+        </div>
+      );
+    }
+
+    if (runInfo?.status === "cancelled" || runInfo?.status === "interrupted") {
+      return (
+        <div className="flex flex-col items-center justify-center py-20 gap-4 text-center">
+          <SourceBadge source="empty" runId={runId} />
+          <h2 className="font-display font-bold text-24 uppercase text-ink">
+            Run {runInfo.status}
+          </h2>
+          <p className="font-mono text-14 text-ink-soft">
+            This run did not complete evaluation.
+          </p>
+        </div>
+      );
+    }
+
     return (
       <div className="flex flex-col items-center justify-center py-20 gap-4 text-center">
         <SourceBadge source="empty" runId={runId} />
@@ -219,9 +309,9 @@ export default function Verdict() {
     );
   }
 
-  const finalScorePercent = (scorecard.final_score || 0) * 100;
   const lastIter = scorecard.iterations?.[scorecard.iterations.length - 1];
   const totalCases = lastIter?.n_cases ?? 0;
+  const passRate = passRateFromCounts(lastIter?.n_passed ?? 0, totalCases);
   const evalCaseCount = scorecard.eval_set_summary.total_cases || totalCases;
   const failingCases = lastIter?.n_failing ?? failures.length;
 
@@ -230,8 +320,8 @@ export default function Verdict() {
   const rawIters = scorecard.iterations || [];
   const barEntries = rawIters.map((it, idx) => ({
     label: idx === 0 ? "v0" : `v${it.iteration}`,
-    score: it.score_mean,
-    passRate: it.pass_rate,
+    score: passRateFromCounts(it.n_passed, it.n_cases),
+    passRate: passRateFromCounts(it.n_passed, it.n_cases),
     ciLow: it.score_ci_low,
     ciHigh: it.score_ci_high,
     isFinal: idx === rawIters.length - 1,
@@ -241,7 +331,7 @@ export default function Verdict() {
     scorecard.optimizer_status.stop_reason || "The optimizer stopped before producing a patch.";
 
   // Suspiciously-perfect guard: score >= 95% or fewer than 20 cases
-  const isSuspiciouslyPerfect = finalScorePercent >= 95 || evalCaseCount < 20;
+  const isSuspiciouslyPerfect = passRate >= 0.95 || evalCaseCount < 20;
 
   const filteredFailures = failures.filter((f) => {
     const matchesCat = filterCategory === "all" || f.category === filterCategory;
@@ -253,6 +343,20 @@ export default function Verdict() {
 
   return (
     <div className="flex flex-col gap-12 py-4">
+      {runInfo?.status === "failed" && (
+        <section
+          role="alert"
+          className="border-2 border-red-600 bg-red-50 p-4 font-mono text-12 text-red-900"
+        >
+          <strong className="block uppercase">
+            Failed at {runInfo.failed_stage || "unknown stage"} ·{" "}
+            {runInfo.failed_reason_code || "stage_failed"}
+          </strong>
+          <p className="mt-2 whitespace-pre-wrap">
+            {runInfo.failed_reason || "A pipeline stage encountered an error."}
+          </p>
+        </section>
+      )}
       {/* Top Banner */}
       <div className="flex flex-wrap items-center justify-between gap-4 border-b-2 border-ink pb-6">
         <div className="flex items-center gap-3">
@@ -274,18 +378,16 @@ export default function Verdict() {
 
       {/* Hero Accuracy Section */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center border-b-2 border-ink pb-12">
-        <div className="lg:col-span-5 flex flex-col">
-          <div className="flex items-baseline gap-2">
-            <span className="font-display font-black text-240 text-ink leading-none select-none tracking-tighter">
-              {finalScorePercent}
-            </span>
-            <span className="font-display font-black text-84 leading-none select-none text-ember">
-              %
-            </span>
-          </div>
-          <span className="font-mono font-bold text-14 uppercase tracking-wider text-ink mt-2">
-            Final Accuracy on Grounded Test Suite
+        <div className="verdict-score-column lg:col-span-5 flex flex-col">
+          <span className="verdict-score-headline font-display font-black text-ink leading-none select-none tracking-tighter">
+            {formatPercentage(passRate)}
           </span>
+          <span className="font-mono font-bold text-14 uppercase tracking-wider text-ink mt-2">
+            Pass rate on grounded test suite
+          </span>
+          <p className="font-mono text-12 text-ink-soft mt-2">
+            Mean case score: {formatPercentage(lastIter?.score_mean ?? 0)}
+          </p>
         </div>
 
         <div className="lg:col-span-7 flex flex-col gap-6 pl-0 lg:pl-8 border-t-2 lg:border-t-0 lg:border-l-2 border-ink pt-6 lg:pt-0">
@@ -294,7 +396,7 @@ export default function Verdict() {
               Optimization Progression
             </h2>
             <p className="text-13 font-mono text-ink-soft">
-              Mean case score with the Wilson 95% interval for the pass rate.
+              Pass rate with the Wilson 95% interval; mean case score is secondary.
             </p>
           </div>
           <ScoreBars entries={barEntries} />
@@ -304,7 +406,13 @@ export default function Verdict() {
               .map(([type, count]) => `${type}: ${count}`)
               .join(", ") || "type breakdown unavailable"}
             ); {totalCases} judgeable.
+            {" "}Judge agreement (Pearson r): {lastIter?.judge_agreement.toFixed(3) ?? "unavailable"}.
           </div>
+          {scorecard.eval_stats.warning && (
+            <p role="status" className="border-2 border-ink p-3 font-mono text-12 text-ink">
+              Eval-set quota warning: {scorecard.eval_stats.warning}
+            </p>
+          )}
           {noOptimizerRan && (
             <p className="font-mono text-13 text-ink-soft border-2 border-ink p-3">
               ⚙ No optimizer patch was run — {noOptimizerReason.replaceAll("_", " ")}.
@@ -323,7 +431,8 @@ export default function Verdict() {
         <div className="border-2 border-amber-600 bg-amber-50 p-4 font-mono text-13 text-amber-900 flex flex-col gap-1">
           <span className="font-bold uppercase tracking-widest">⚠ Suspiciously Perfect</span>
           <span>
-            suspiciously perfect: eval set small or easy — score = {finalScorePercent}% with n = {evalCaseCount} evaluation cases ({totalCases} judgeable).
+            suspiciously perfect: eval set small or easy — pass rate ={" "}
+            {formatPercentage(passRate)} with n = {evalCaseCount} evaluation cases ({totalCases} judgeable).
             Eval set may be too small or too easy. Add more diverse, adversarial,
             and multi-document cases before treating this as a trustworthy result.
           </span>

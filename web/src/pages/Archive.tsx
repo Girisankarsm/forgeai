@@ -15,7 +15,15 @@ interface ArchivedRun {
   builderModel: string;
   judgeModel: string;
   score: number;
-  status: "completed" | "interrupted" | "blocked" | "running" | "failed" | "pending";
+  status:
+    | "queued"
+    | "running"
+    | "paused"
+    | "completed"
+    | "completed_with_warnings"
+    | "failed"
+    | "cancelled"
+    | "interrupted";
   hasAgent: boolean;
 }
 
@@ -32,11 +40,18 @@ export default function Archive() {
       .then((data) => {
         const parsed = jsonArray(data).flatMap((run): ArchivedRun[] => {
           if (!isJsonObject(run)) return [];
-          const status = jsonString(run.status, "pending");
+          const status = jsonString(run.status, "interrupted");
           if (
-            !["completed", "interrupted", "blocked", "running", "failed", "pending"].includes(
-              status,
-            )
+            ![
+              "queued",
+              "running",
+              "paused",
+              "completed",
+              "completed_with_warnings",
+              "failed",
+              "cancelled",
+              "interrupted",
+            ].includes(status)
           ) {
             return [];
           }

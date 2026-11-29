@@ -1,0 +1,1 @@
+Build an IT helpdesk assistant for Harborline Services. Answer workstation and VPN troubleshooting questions from the FAQ and error-code catalogue, cite the source, and refuse questions those documents cannot answer.

@@ -140,37 +140,68 @@ export function RunProvider({ children }: { children: React.ReactNode }) {
     [activeRunId, pinnedRuns],
   );
 
-  // Background fetch metadata for active run
+  const pinnedRunIds = pinnedRuns.map((run) => run.runId).join(",");
+
   useEffect(() => {
-    if (!activeRunId) return;
+    if (!pinnedRunIds) return;
     let cancelled = false;
+    const sources: EventSource[] = [];
+    const runIds = pinnedRunIds.split(",");
 
-    fetchJson(`${API_BASE}/runs/${activeRunId}`)
-      .then((data) => {
-        if (!isJsonObject(data) || cancelled) return;
-        const state = isJsonObject(data.state) ? data.state : {};
-        const agentName = jsonString(state.agent_name, jsonString(state.name, "Agent"));
-        const status = jsonString(data.status, "pending");
-        updateRunMeta(activeRunId, { agentName, status });
-      })
-      .catch((error: unknown) => {
-        console.warn("Could not load active run metadata:", error);
-      });
+    const refresh = (runId: string) => {
+      fetchJson(`${API_BASE}/runs/${runId}`)
+        .then((data) => {
+          if (!isJsonObject(data) || cancelled) return;
+          const state = isJsonObject(data.state) ? data.state : {};
+          const agentName = jsonString(
+            data.agent_name,
+            jsonString(state.agent_name, jsonString(state.name, "Agent")),
+          );
+          const status = jsonString(data.status, "pending");
+          updateRunMeta(runId, { agentName, status });
+        })
+        .catch((error: unknown) => {
+          console.warn(`Could not load run metadata for ${runId}:`, error);
+        });
+    };
 
-    fetchJson(`${API_BASE}/runs/${activeRunId}/scorecard`)
-      .then((scorecard) => {
-        if (!isJsonObject(scorecard) || cancelled) return;
-        const score = jsonNumber(scorecard.final_score, Number.NaN);
-        if (Number.isFinite(score)) updateRunMeta(activeRunId, { score });
-      })
-      .catch((error: unknown) => {
-        console.warn("Could not load active run scorecard:", error);
-      });
+    for (const runId of runIds) {
+      refresh(runId);
+      if (typeof EventSource === "undefined") continue;
+      const source = new EventSource(`${API_BASE}/runs/${runId}/events`);
+      const refreshFromServer = () => refresh(runId);
+      for (const eventName of [
+        "stage_started",
+        "stage_done",
+        "stage_failed",
+        "stage_skipped",
+        "checkpoint_paused",
+        "checkpoint_resumed",
+        "run_finished",
+        "run_cancelled",
+      ]) {
+        source.addEventListener(eventName, refreshFromServer);
+      }
+      sources.push(source);
+    }
+
+    for (const runId of runIds) {
+      fetchJson(`${API_BASE}/runs/${runId}/scorecard`)
+        .then((scorecard) => {
+          if (!isJsonObject(scorecard) || cancelled) return;
+          const score = jsonNumber(scorecard.final_score, Number.NaN);
+          if (Number.isFinite(score)) updateRunMeta(runId, { score });
+        })
+        .catch((error: unknown) => {
+          console.warn(`Could not load run scorecard for ${runId}:`, error);
+        });
+    }
 
     return () => {
       cancelled = true;
+      sources.forEach((source) => source.close());
     };
-  }, [activeRunId, updateRunMeta]);
+  }, [pinnedRunIds, updateRunMeta]);
 
   const activeRunMeta = pinnedRuns.find((p) => p.runId === activeRunId) || null;
 

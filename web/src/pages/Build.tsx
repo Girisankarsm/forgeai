@@ -18,6 +18,7 @@ import {
 interface RequirementsSummary {
   scope?: string;
   must_answer_topics?: string[];
+  assumptions?: string[];
 }
 
 interface StageTelemetry {
@@ -34,8 +35,8 @@ interface TraceTelemetry {
 
 function summarizeTrace(value: unknown): TraceTelemetry {
   const events = jsonArray(value).filter(isJsonObject);
-  const starts = new Map<string, number>();
-  const ends = new Map<string, number>();
+  const starts = new Map<string, { stage: string; timestamp: number }>();
+  const stageDurations = new Map<string, number>();
   const stages: Record<string, StageTelemetry> = {};
   let tokensUsed = 0;
   let latencyMs = 0;
@@ -51,12 +52,22 @@ function summarizeTrace(value: unknown): TraceTelemetry {
     }
 
     const eventName = jsonString(event.event);
-    const stage = jsonString(event.stage, jsonString(data.stage));
-    if (eventName === "stage_started" && stage && timestamp > 0 && !starts.has(stage)) {
-      starts.set(stage, timestamp);
+    const rawStage = jsonString(event.stage, jsonString(data.stage));
+    const stage = rawStage === "optimizer_agent" ? "optimizer" : rawStage;
+    const iteration = jsonNumber(event.iteration, jsonNumber(data.iteration, -1));
+    const executionKey = `${stage}:${iteration >= 0 ? iteration : "single"}`;
+    if (eventName === "stage_started" && stage && timestamp > 0) {
+      starts.set(executionKey, { stage, timestamp });
     }
     if (eventName === "stage_done" && stage && timestamp > 0) {
-      ends.set(stage, timestamp);
+      const start = starts.get(executionKey);
+      if (start) {
+        stageDurations.set(
+          stage,
+          (stageDurations.get(stage) ?? 0) + (timestamp - start.timestamp) * 1000,
+        );
+        starts.delete(executionKey);
+      }
     }
 
     const promptTokens = jsonNumber(event.prompt_tokens, jsonNumber(data.prompt_tokens));
@@ -66,20 +77,25 @@ function summarizeTrace(value: unknown): TraceTelemetry {
     );
     const callTokens = promptTokens + completionTokens;
     const callLatency = jsonNumber(event.latency_ms, jsonNumber(data.latency_ms));
-    tokensUsed += callTokens;
-    latencyMs += callLatency;
-    if (stage && (callTokens > 0 || callLatency > 0)) {
-      const current = stages[stage] ?? { durationMs: 0, tokensUsed: 0 };
-      stages[stage] = { ...current, tokensUsed: current.tokensUsed + callTokens };
+    if (eventName !== "stage_done") {
+      tokensUsed += callTokens;
+      latencyMs += callLatency;
+      if (stage && (callTokens > 0 || callLatency > 0)) {
+        const current = stages[stage] ?? { durationMs: 0, tokensUsed: 0 };
+        stages[stage] = { ...current, tokensUsed: current.tokensUsed + callTokens };
+      }
     }
   }
 
-  for (const [stage, start] of starts) {
-    const end = ends.get(stage);
+  for (const [stage, durationMs] of stageDurations) {
+    const current = stages[stage] ?? { durationMs: 0, tokensUsed: 0 };
+    stages[stage] = { ...current, durationMs };
+  }
+  for (const { stage, timestamp } of starts.values()) {
     const current = stages[stage] ?? { durationMs: 0, tokensUsed: 0 };
     stages[stage] = {
       ...current,
-      durationMs: end === undefined ? Math.max(0, Date.now() - start * 1000) : (end - start) * 1000,
+      durationMs: current.durationMs + Math.max(0, Date.now() - timestamp * 1000),
     };
   }
 
@@ -99,7 +115,23 @@ export default function Build() {
   const navigate = useNavigate();
   const currentRunId = runId ?? "";
 
-  const { stages, logs, meter, alert, checkpoint, completed, failed, connected } = useSSE(runId || null);
+  const {
+    stages,
+    logs,
+    meter,
+    alert,
+    checkpoint,
+    completed,
+    failed,
+    connected,
+    runStatus,
+    failedStage,
+    failedReasonCode,
+    failedReason,
+    agentName,
+  } = useSSE(runId || null);
+  const cancelled = runStatus === "cancelled";
+  const interrupted = runStatus === "interrupted";
 
   const [selectedStage, setSelectedStage] = useState<string | null>(null);
   const [showCancelConfirm, setShowCancelConfirm] = useState(false);
@@ -107,8 +139,11 @@ export default function Build() {
   const [reqApproved, setReqApproved] = useState(false);
   const [approving, setApproving] = useState(false);
   const [checkpointReqs, setCheckpointReqs] = useState<RequirementsSummary | null>(null);
+  const [requirementsSummary, setRequirementsSummary] = useState<RequirementsSummary | null>(null);
+  const [requirementsError, setRequirementsError] = useState<string | null>(null);
   const [traceTotals, setTraceTotals] = useState<TraceTelemetry | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [retrying, setRetrying] = useState(false);
 
   // Sync checkpoint data from SSE or API
   useEffect(() => {
@@ -156,12 +191,46 @@ export default function Build() {
 
   // Derive current stage with complete null-safety
   const safeStages = Array.isArray(stages) && stages.length > 0 ? stages : [];
+  const intakeCompleted = safeStages.some(
+    (stage) => stage.id === "intake" && (stage.status === "done" || stage.status === "degraded"),
+  );
   const activeStage = safeStages.find((s) => s.status === "current") || safeStages[0] || {
     id: "intake",
     label: "Intake",
     status: "pending",
   };
   const activeStageIdx = Math.max(1, safeStages.findIndex((s) => s.id === activeStage.id) + 1);
+
+  useEffect(() => {
+    if (!runId || !intakeCompleted) return;
+    let active = true;
+    fetchJson(`${API_BASE}/runs/${runId}/requirements`)
+      .then((data) => {
+        if (!isJsonObject(data)) {
+          throw new Error("Requirements response was not a JSON object.");
+        }
+        if (!active) return;
+        setRequirementsSummary({
+          scope: jsonString(data.scope) || undefined,
+          must_answer_topics: jsonArray(data.must_answer_topics).filter(
+            (topic): topic is string => typeof topic === "string",
+          ),
+          assumptions: jsonArray(data.assumptions).filter(
+            (assumption): assumption is string => typeof assumption === "string",
+          ),
+        });
+      })
+      .catch((error: unknown) => {
+        if (!active) return;
+        const message =
+          error instanceof Error ? error.message : "Requirements could not be loaded.";
+        setRequirementsError(message);
+        console.warn("Could not load intake assumptions:", error);
+      });
+    return () => {
+      active = false;
+    };
+  }, [runId, intakeCompleted]);
 
   const handleCancel = async () => {
     try {
@@ -221,25 +290,79 @@ export default function Build() {
       <div className="flex flex-wrap items-center justify-between gap-4 border-b-2 border-ink pb-6">
         <div className="flex flex-col gap-1">
           <div className="flex items-center gap-3">
-            <Tag label={`Run: ${currentRunId}`} variant="default" />
             <span className="font-mono text-11 uppercase tracking-widest text-ink-soft">
-              Status: {failed ? "Failed" : completed ? "Finished" : connected ? "Live SSE Connected" : "Connecting..."}
+              Agent: {agentName || "pending"}
+            </span>
+            <span className="font-mono text-11 uppercase tracking-widest text-ink-soft">
+              {failed
+                ? `STATUS: FAILED${failedStage ? ` (${failedStage.toUpperCase()})` : ""}`
+                : cancelled
+                  ? "STATUS: CANCELLED"
+                  : interrupted
+                    ? "STATUS: INTERRUPTED"
+                : completed
+                ? runStatus === "completed_with_warnings"
+                  ? "STATUS: COMPLETED WITH WARNINGS"
+                  : "STATUS: COMPLETED"
+                : connected
+                ? "STATUS: LIVE"
+                : "STATUS: CONNECTING..."}
             </span>
           </div>
           <h1 className="font-display font-black text-64 text-ink leading-tight tracking-tight">
-            {failed ? "Build Blocked" : completed ? "Complete" : `Stage 0${activeStageIdx}: ${activeStage.label}`}
+            {failed
+              ? "Build Failed"
+              : cancelled
+                ? "Build Cancelled"
+                : interrupted
+                  ? "Build Interrupted"
+                  : completed
+                    ? "Complete"
+                    : `Stage 0${activeStageIdx}: ${activeStage.label}`}
           </h1>
+          {failed && (
+            <div className="mt-2 p-3 border-2 border-red-600 bg-red-50 text-red-900 font-mono text-12 max-w-2xl">
+              <span className="font-bold uppercase tracking-wider block mb-1">
+                Failure in stage: {failedStage || "unknown"}
+              </span>
+              <span className="block font-bold">Reason code: {failedReasonCode || "stage_failed"}</span>
+              <p className="whitespace-pre-wrap">{failedReason || "A pipeline stage failed to pass gates."}</p>
+            </div>
+          )}
         </div>
 
         <div className="flex items-center gap-4">
           {failed ? (
-            <Button
-              variant="secondary"
-              onClick={() => navigate("/brief")}
-              className="py-3 px-6"
-            >
-              Start New Run
-            </Button>
+            <div className="flex items-center gap-3">
+              <Button
+                variant="primary"
+                disabled={retrying}
+                onClick={() => {
+                  if (!runId || retrying) return;
+                  setRetrying(true);
+                  const url = `${API_BASE}/runs/${runId}/retry${failedStage ? `?from_stage=${encodeURIComponent(failedStage)}` : ""}`;
+                  fetch(url, { method: "POST" })
+                    .then((r) => {
+                      if (!r.ok) throw new Error("Retry request failed");
+                      window.location.reload();
+                    })
+                    .catch((err: unknown) => {
+                      setActionError(err instanceof Error ? err.message : "Retry failed");
+                      setRetrying(false);
+                    });
+                }}
+                className="py-3 px-6"
+              >
+                {retrying ? "Retrying..." : `Retry from ${failedStage || "failed stage"}`}
+              </Button>
+              <Button
+                variant="secondary"
+                onClick={() => navigate("/brief")}
+                className="py-3 px-6"
+              >
+                Start New Run
+              </Button>
+            </div>
           ) : completed ? (
             <Button
               variant="primary"
@@ -247,6 +370,10 @@ export default function Build() {
               className="py-3 px-6"
             >
               View Verdict →
+            </Button>
+          ) : cancelled || interrupted ? (
+            <Button variant="secondary" onClick={() => navigate("/brief")} className="py-3 px-6">
+              Start New Run
             </Button>
           ) : (
             <Button
@@ -357,7 +484,7 @@ export default function Build() {
             />
 
             <div className="flex justify-between font-mono text-11 uppercase tracking-widest border-t border-ink pt-3 mt-1">
-              <span className="text-ink-soft">Latency</span>
+              <span className="text-ink-soft">MODEL TIME (SUM OF CALLS)</span>
               <span className="font-bold text-ink">
                 {((traceTotals ? traceTotals.latencyMs : meter.latencyMs) / 1000).toFixed(1)}s
               </span>
@@ -376,17 +503,26 @@ export default function Build() {
               </span>
             </div>
             {traceTotals &&
-              Object.entries(traceTotals.stages).map(([stage, metrics]) => (
-                <div
-                  key={stage}
-                  className="flex justify-between gap-2 font-mono text-10 border-t border-ink pt-2"
-                >
-                  <span className="text-ink-soft">{stage}</span>
-                  <span className="font-bold text-ink">
-                    {(metrics.durationMs / 1000).toFixed(1)}s · {metrics.tokensUsed} tokens
-                  </span>
-                </div>
-              ))}
+              Object.entries(traceTotals.stages)
+                .filter(
+                  ([stage, metrics]) =>
+                    !(
+                      stage.toLowerCase() === "chat" &&
+                      Number((metrics.durationMs / 1000).toFixed(1)) === 0 &&
+                      metrics.tokensUsed === 0
+                    ),
+                )
+                .map(([stage, metrics]) => (
+                  <div
+                    key={stage}
+                    className="flex justify-between gap-2 font-mono text-10 border-t border-ink pt-2"
+                  >
+                    <span className="text-ink-soft">{stage}</span>
+                    <span className="font-bold text-ink">
+                      {(metrics.durationMs / 1000).toFixed(1)}s · {metrics.tokensUsed} tokens
+                    </span>
+                  </div>
+                ))}
           </div>
 
           {/* Intake Interviewer Box */}
@@ -398,8 +534,25 @@ export default function Build() {
             </div>
             <div className="border border-ink p-3 bg-paper font-mono text-11 flex flex-col gap-2">
               <span role="status" className="text-ink-soft">
-                No intake interview transcript was recorded for this run.
+                Auto mode: no questions asked. Assumptions recorded below.
               </span>
+              {requirementsError ? (
+                <span role="alert" className="text-ember-text">
+                  Requirements could not be loaded: {requirementsError}
+                </span>
+              ) : requirementsSummary ? (
+                requirementsSummary.assumptions?.length ? (
+                  <ul className="list-disc pl-4 text-ink-soft">
+                    {requirementsSummary.assumptions.map((assumption, idx) => (
+                      <li key={idx}>{assumption}</li>
+                    ))}
+                  </ul>
+                ) : (
+                  <span className="text-ink-soft">No assumptions were recorded.</span>
+                )
+              ) : (
+                <span className="text-ink-soft">Assumptions will appear after intake completes.</span>
+              )}
             </div>
           </div>
 

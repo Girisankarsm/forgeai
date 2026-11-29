@@ -29,6 +29,8 @@ from forgeai.core.models import (
     StageState,
     StageStatus,
 )
+from forgeai.core.pipeline import PIPELINE_STAGES
+from forgeai.core.profiles import EvaluationProfile, get_profile, select_profile_cases
 from forgeai.ingest.chunking import chunk_documents
 from forgeai.ingest.loaders import load_directory
 from forgeai.judge.types import JudgeCaseInput, JudgeCitation
@@ -37,7 +39,7 @@ from forgeai.optimizer.loop import run_optimizer
 from forgeai.orchestrator.reporter import generate_markdown_report
 from forgeai.retrieval.hybrid import HybridRetriever
 from forgeai.runner.chat_runner import ChatRunner
-from forgeai.settings import Settings
+from forgeai.settings import LLMRole, Settings
 from forgeai.stages.eval_generator import EvalGeneratorInput, EvalGeneratorStage
 from forgeai.stages.generator import AgentGeneratorStage, GeneratorInput
 from forgeai.stages.groundability import GroundabilityGuardStage, GroundabilityInput
@@ -69,13 +71,7 @@ class Orchestrator:
             await sse_queue.put(event.to_sse())
     """
 
-    STAGE_ORDER = [
-        "intake",
-        "groundability",
-        "generator",
-        "eval_generator",
-        "optimizer",
-    ]
+    STAGE_ORDER = [stage.name for stage in PIPELINE_STAGES]
 
     def __init__(
         self,
@@ -85,12 +81,14 @@ class Orchestrator:
         *,
         resume: bool = True,
         review_requirements: bool = False,
+        profile: EvaluationProfile | None = None,
     ) -> None:
         self.run_dir = run_dir
         self.llm = llm
         self.settings = settings
         self.resume = resume
         self.review_requirements = review_requirements
+        self.profile = profile or get_profile("final")
         self._state_path = run_dir / "run_state.json"
 
     # ------------------------------------------------------------------
@@ -112,7 +110,18 @@ class Orchestrator:
                     hasher.update(f.read_bytes())
 
         hasher.update(stage_name.encode())
-        hasher.update(self.settings.default_model.encode())
+        stage_roles: dict[str, tuple[LLMRole, ...]] = {
+            "intake": ("builder",),
+            "groundability": ("builder", "embed"),
+            "generator": ("builder",),
+            "eval_generator": ("builder", "embed"),
+            "optimizer": ("chat", "judge"),
+        }
+        for role in stage_roles[stage_name]:
+            role_config = self.settings.role_config(role)
+            hasher.update(role.encode())
+            hasher.update(role_config.model.encode())
+            hasher.update(str(role_config.temperature).encode())
         hasher.update(str(self.review_requirements).encode())
         return hasher.hexdigest()
 
@@ -120,6 +129,8 @@ class Orchestrator:
         if self.resume and self._state_path.exists():
             try:
                 data = json.loads(self._state_path.read_text())
+                if data.get("status") == "pending":
+                    data["status"] = "queued"
                 state = RunState(**data)
                 # Mid-run crash / restart recovery:
                 has_interrupted = False
@@ -140,6 +151,30 @@ class Orchestrator:
         )
 
     def _save_state(self, state: RunState) -> None:
+        if state.cancelled:
+            state.status = "cancelled"
+        elif state.blocked or any(s.status == StageStatus.FAILED for s in state.stages):
+            state.status = "failed"
+            for s in state.stages:
+                if s.status == StageStatus.FAILED:
+                    state.failed_stage = s.name
+                    state.failed_reason = s.error or "Stage failed"
+                    state.failed_reason_code = s.error_code or "stage_failed"
+                    break
+        elif state.stages and all(
+            s.status in (StageStatus.DONE, StageStatus.DEGRADED, StageStatus.SKIPPED)
+            for s in state.stages
+        ):
+            state.warn = state.warn or any(s.status == StageStatus.DEGRADED for s in state.stages)
+            state.status = "completed_with_warnings" if state.warn else "completed"
+        elif state.paused_at_checkpoint:
+            state.status = "paused"
+        elif state.interrupted:
+            state.status = "interrupted"
+        elif any(s.status == StageStatus.RUNNING for s in state.stages):
+            state.status = "running"
+        else:
+            state.status = "queued"
         self._state_path.write_text(state.model_dump_json(indent=2))
 
     def _stage_state(self, state: RunState, name: str) -> StageState:
@@ -155,10 +190,20 @@ class Orchestrator:
     ) -> None:
         trace_file = self.run_dir / "trace.jsonl"
         event_timestamp = timestamp if timestamp is not None else time.time()
+        stage_name = data.get("stage")
+        role_by_stage = {
+            "optimizer": "optimizer",
+            "judge": "judge",
+            "chat": "chat",
+        }
+        role = (
+            role_by_stage.get(stage_name, "builder") if isinstance(stage_name, str) else "builder"
+        )
         entry = {
             "id": str(event_timestamp),
             "timestamp": event_timestamp,
             "event": event_type,
+            "role": role,
             "data": data,
         }
         with trace_file.open("a", encoding="utf-8") as f:
@@ -171,6 +216,10 @@ class Orchestrator:
     async def run(self) -> AsyncIterator[PipelineEvent]:
         self.run_dir.mkdir(parents=True, exist_ok=True)
         state = self._load_state()
+        run_started_at = time.monotonic()
+        if state.status == "queued":
+            state.status = "running"
+            self._state_path.write_text(state.model_dump_json(indent=2))
 
         started = PipelineEvent("run_started", {"run_id": state.run_id})
         self._append_trace(started.event, started.data, timestamp=started.timestamp)
@@ -203,30 +252,149 @@ class Orchestrator:
 
             # Mark running
             ss.status = StageStatus.RUNNING
+            ss.error = None
+            ss.error_code = None
+            ss.degradation_reason = None
             ss.input_hash = current_hash
+            state.blocked = False
+            state.interrupted = False
+            state.failed_stage = None
+            state.failed_reason_code = None
+            state.failed_reason = None
             self._save_state(state)
             started = PipelineEvent("stage_started", {"stage": stage_name})
             self._append_trace(started.event, started.data, timestamp=started.timestamp)
             yield started
 
-            try:
-                async for event in self._run_stage(stage_name, state):
-                    self._append_trace(event.event, event.data, timestamp=event.timestamp)
-                    yield event
-
-                ss.status = StageStatus.DONE
+            remaining_run_seconds = self.settings.run_timeout_seconds - (
+                time.monotonic() - run_started_at
+            )
+            if remaining_run_seconds <= 0:
+                timeout_code = "run_timeout"
+                timeout_reason = "Run wall-clock budget expired before this stage could start."
+                ss.status = StageStatus.FAILED
+                ss.error = timeout_reason
+                ss.error_code = timeout_code
+                state.blocked = True
                 self._save_state(state)
-                completed = PipelineEvent("stage_done", {"stage": stage_name})
+                failed = PipelineEvent(
+                    "stage_failed",
+                    {
+                        "stage": stage_name,
+                        "error": timeout_reason,
+                        "status": state.status,
+                        "reason_code": timeout_code,
+                    },
+                )
+                self._append_trace(failed.event, failed.data, timestamp=failed.timestamp)
+                yield failed
+                break
+
+            timeout_is_run_budget = remaining_run_seconds <= self.settings.stage_timeout_seconds
+            timeout_seconds = min(self.settings.stage_timeout_seconds, remaining_run_seconds)
+            timeout_context = asyncio.timeout(timeout_seconds)
+            try:
+                async with timeout_context:
+                    async for event in self._run_stage(stage_name, state):
+                        self._append_trace(event.event, event.data, timestamp=event.timestamp)
+                        yield event
+
+                if ss.status != StageStatus.DEGRADED:
+                    ss.status = StageStatus.DONE
+                self._save_state(state)
+                completed = PipelineEvent(
+                    "stage_done",
+                    {
+                        "stage": stage_name,
+                        "status": ss.status.value,
+                        "degradation_reason": ss.degradation_reason,
+                    },
+                )
                 self._append_trace(completed.event, completed.data, timestamp=completed.timestamp)
                 yield completed
+
+            except asyncio.CancelledError:
+                if ss.status == StageStatus.RUNNING:
+                    ss.status = StageStatus.PENDING
+                    ss.error = f"Run interrupted while stage '{stage_name}' was running."
+                    ss.error_code = "interrupted"
+                state.interrupted = True
+                state.cancelled = False
+                state.blocked = False
+                self._save_state(state)
+                interrupted = PipelineEvent(
+                    "run_interrupted",
+                    {
+                        "stage": stage_name,
+                        "error": ss.error or "Run interrupted before the pipeline completed.",
+                        "reason_code": "interrupted",
+                    },
+                )
+                self._append_trace(
+                    interrupted.event,
+                    interrupted.data,
+                    timestamp=interrupted.timestamp,
+                )
+                raise
+
+            except TimeoutError as exc:
+                if not timeout_context.expired():
+                    timeout_code = "stage_failed"
+                    timeout_reason = (
+                        f"Stage '{stage_name}' raised an unexpected timeout: "
+                        f"{str(exc) or 'no details provided'}"
+                    )
+                elif timeout_is_run_budget:
+                    timeout_code = "run_timeout"
+                    timeout_reason = (
+                        f"Run wall-clock budget of {self.settings.run_timeout_seconds:g} "
+                        f"seconds expired during stage '{stage_name}'."
+                    )
+                else:
+                    timeout_code = "stage_timeout"
+                    timeout_reason = (
+                        f"Stage '{stage_name}' exceeded its "
+                        f"{self.settings.stage_timeout_seconds:g}-second time limit."
+                    )
+                ss.status = StageStatus.FAILED
+                ss.error = timeout_reason
+                ss.error_code = timeout_code
+                state.blocked = True
+                self._save_state(state)
+                log.warning("%s", timeout_reason)
+                failed = PipelineEvent(
+                    "stage_failed",
+                    {
+                        "stage": stage_name,
+                        "error": timeout_reason,
+                        "status": state.status,
+                        "reason_code": timeout_code,
+                    },
+                )
+                self._append_trace(failed.event, failed.data, timestamp=failed.timestamp)
+                yield failed
+                break
 
             except Exception as exc:
                 ss.status = StageStatus.FAILED
                 ss.error = str(exc)
-                state.blocked = True
+                ss.error_code = "stage_failed"
+                if (self.run_dir / "cancelled.flag").exists():
+                    state.cancelled = True
+                else:
+                    state.blocked = True
                 self._save_state(state)
                 log.exception("Stage %s failed: %s", stage_name, exc)
-                failed = PipelineEvent("stage_failed", {"stage": stage_name, "error": str(exc)})
+                failed_event = "run_cancelled" if state.cancelled else "stage_failed"
+                failed = PipelineEvent(
+                    failed_event,
+                    {
+                        "stage": stage_name,
+                        "error": str(exc),
+                        "status": state.status,
+                        "reason_code": "cancelled" if state.cancelled else "stage_failed",
+                    },
+                )
                 self._append_trace(failed.event, failed.data, timestamp=failed.timestamp)
                 yield failed
                 break
@@ -237,6 +405,10 @@ class Orchestrator:
                 "run_id": state.run_id,
                 "blocked": state.blocked,
                 "warn": state.warn,
+                "status": state.status,
+                "failed_stage": state.failed_stage,
+                "failed_reason_code": state.failed_reason_code,
+                "failed_reason": state.failed_reason,
             },
         )
         self._append_trace(finished.event, finished.data, timestamp=finished.timestamp)
@@ -322,7 +494,10 @@ class Orchestrator:
 
             chunks = chunk_documents(docs) if docs else []
             retriever = await HybridRetriever.build(
-                chunks=chunks, client=self.llm, embed_model=self.settings.embed_model
+                chunks=chunks,
+                client=self.llm,
+                embed_model=self.settings.role_config("embed").model,
+                trace_dir=self.run_dir,
             )
             retriever.save(self.run_dir)
 
@@ -357,6 +532,19 @@ class Orchestrator:
             )
             state.blocked = guard_out.summary.blocked
             state.warn = guard_out.summary.warn
+            if guard_out.summary.warn:
+                unsupported = [
+                    topic.topic
+                    for topic in guard_out.summary.topics
+                    if topic.status == CoverageStatus.UNSUPPORTED
+                ]
+                groundability_state = self._stage_state(state, "groundability")
+                groundability_state.status = StageStatus.DEGRADED
+                groundability_state.degradation_reason = (
+                    "Unsupported topics: " + ", ".join(unsupported)
+                    if unsupported
+                    else "Groundability reported an open risk."
+                )
             self._save_state(state)
 
             yield PipelineEvent("meter", {"stage": "groundability", "value": 1.0})
@@ -451,17 +639,30 @@ class Orchestrator:
 
             eval_stage = EvalGeneratorStage()
             retriever = HybridRetriever.load(self.run_dir)
+            agent_path = self.run_dir / "agent_final.json"
+            agent = AgentDefinition.model_validate_json(agent_path.read_text())
             evalset = await eval_stage.run(
                 EvalGeneratorInput(
                     requirements=reqs,
                     documents=docs,
                     retriever=retriever,
                     target_count=self.settings.max_eval_cases,
+                    tool_names=[tool.name for tool in agent.tools],
                 ),
                 run_dir=self.run_dir,
                 client=self.llm,
                 settings=self.settings,
             )
+            if evalset.quality_stats.warning:
+                state.warn = True
+                eval_stage_state = self._stage_state(state, "eval_generator")
+                eval_stage_state.status = StageStatus.DEGRADED
+                eval_stage_state.degradation_reason = evalset.quality_stats.warning
+                self._save_state(state)
+                yield PipelineEvent(
+                    "log",
+                    {"msg": f"Eval quality warning: {evalset.quality_stats.warning}"},
+                )
             yield PipelineEvent("meter", {"stage": "eval_generator", "value": 1.0})
             yield PipelineEvent("log", {"msg": f"Generated {len(evalset.cases)} evaluation cases."})
 
@@ -481,24 +682,64 @@ class Orchestrator:
                 raise RuntimeError("Cannot run the judge: evalset.json is missing.")
             eval_raw = json.loads(eval_path.read_text(encoding="utf-8"))
             raw_cases = eval_raw.get("cases", [])
+            if not isinstance(raw_cases, list):
+                raise RuntimeError("evalset.json must contain a cases array.")
+            selected_cases = select_profile_cases(raw_cases, self.profile)
+            (self.run_dir / "profile_selection.json").write_text(
+                json.dumps(
+                    {
+                        "profile": self.profile.name,
+                        "scored_case_count": len(selected_cases),
+                        "full_eval_case_count": len(raw_cases),
+                        "case_ids": [case.get("id") for case in selected_cases],
+                    },
+                    indent=2,
+                ),
+                encoding="utf-8",
+            )
             retriever = HybridRetriever.load(self.run_dir)
 
             async def evaluate_agent(
                 definition: AgentDefinition,
             ) -> tuple[list[JudgeCaseInput], dict[str, list[JudgeCitation]]]:
-                runner = ChatRunner(
-                    definition=definition,
-                    retriever=retriever,
-                    client=self.llm,
-                    model=self.settings.default_model,
-                )
                 evaluated_cases: list[JudgeCaseInput] = []
                 citations_by_case: dict[str, list[JudgeCitation]] = {}
 
-                for idx, case in enumerate(raw_cases):
-                    case_id = case.get("id") or case.get("case_id") or f"case-{idx + 1:03d}"
-                    question = case.get("question", "")
-                    expected = case.get("expected_answer", "")
+                for idx, case in enumerate(selected_cases):
+                    raw_case_id = case.get("id", case.get("case_id"))
+                    if raw_case_id is None:
+                        case_id = f"case-{idx + 1:03d}"
+                    elif isinstance(raw_case_id, str) and raw_case_id.strip():
+                        case_id = raw_case_id
+                    else:
+                        raise RuntimeError(f"Eval case {idx + 1} has an invalid case ID.")
+                    raw_question = case.get("question", "")
+                    if not isinstance(raw_question, str) or not raw_question.strip():
+                        raise RuntimeError(f"Eval case {case_id} has no question.")
+                    question = raw_question
+                    raw_expected = case.get("expected_answer", "")
+                    if not isinstance(raw_expected, str):
+                        raise RuntimeError(f"Eval case {case_id} has a non-string expected answer.")
+                    expected = raw_expected
+                    raw_expected_tools = case.get("expected_tool_calls", [])
+                    if not isinstance(raw_expected_tools, list):
+                        raise RuntimeError(f"Eval case {case_id} has invalid expected tool calls.")
+                    expected_tool_calls = [
+                        tool for tool in raw_expected_tools if isinstance(tool, str)
+                    ]
+                    if len(expected_tool_calls) != len(raw_expected_tools):
+                        raise RuntimeError(f"Eval case {case_id} has invalid expected tool calls.")
+                    runner = ChatRunner(
+                        definition=definition,
+                        retriever=retriever,
+                        client=self.llm,
+                        model=self.settings.role_config("chat").model,
+                        role_config=self.settings.role_config("chat"),
+                        trace_dir=self.run_dir,
+                        trace_stage="optimizer_agent",
+                        trace_iteration=definition.iteration,
+                        trace_case_id=case_id,
+                    )
                     must_refuse = bool(
                         case.get("must_refuse")
                         or case.get("is_out_of_scope")
@@ -522,7 +763,6 @@ class Orchestrator:
                     ]
                     citations_by_case[case_id] = judge_citations
 
-                    runner.reset()
                     response = await runner.chat(question)
                     cited_ids = {citation.chunk_id for citation in response.contract.citations}
                     citation_indices = [
@@ -538,8 +778,14 @@ class Orchestrator:
                             actual_answer=response.contract.answer,
                             citation_indices=citation_indices,
                             out_of_scope=must_refuse,
-                            expected_tool_calls=case.get("expected_tool_calls", []),
+                            is_adversarial=bool(case.get("is_adversarial")),
+                            expected_tool_calls=expected_tool_calls,
                             actual_tool_calls=response.contract.tool_calls_made,
+                            supported_topics=[
+                                topic.topic
+                                for topic in definition.groundability_summary.topics
+                                if str(topic.status).upper() != "UNSUPPORTED"
+                            ],
                         )
                     )
                 return evaluated_cases, citations_by_case
@@ -555,10 +801,15 @@ class Orchestrator:
                 llm=self.llm,
                 output_dir=self.run_dir,
                 use_llm_rubric=True,
-                max_iterations=self.settings.max_optimizer_iterations,
-                judge_model=self.settings.judge_model,
+                judge_model=self.settings.role_config("judge").model,
                 agent_evaluator=evaluate_agent,
                 ci_seed=42,
+                max_iterations=min(
+                    self.profile.optimizer_rounds,
+                    self.settings.max_optimizer_iterations,
+                ),
+                judge_positions=self.profile.judge_positions,
+                skip_deterministic_refusals=self.profile.skip_deterministic_refusals,
             )
 
             # Generate report.md
@@ -582,8 +833,8 @@ class Orchestrator:
                 scorecard=scorecard,
                 judge_data=judge_data,
                 changelog_data=[c.model_dump() for c in changelog],
-                builder_model=self.settings.default_model,
-                judge_model=self.settings.judge_model,
+                builder_model=self.settings.role_config("builder").model,
+                judge_model=self.settings.role_config("judge").model,
             )
 
             yield PipelineEvent("meter", {"stage": "optimizer", "value": 1.0})

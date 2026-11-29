@@ -89,6 +89,15 @@ def test_scorecard_roundtrip():
     assert Scorecard.model_validate(sc.model_dump()) == sc
 
 
+def test_legacy_refusal_text_loads_as_structured_policy():
+    agent = AgentDefinition(
+        name="legacy-agent",
+        system_prompt="",
+        refusal_policy="Refuse off-topic.",
+    )
+    assert agent.refusal_policy.decline_template.startswith("That topic isn't covered")
+
+
 def test_run_state_initial():
     rs = RunState(run_id="r1")
     assert rs.stages == []

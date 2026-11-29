@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 # ---------------------------------------------------------------------------
 # Shared primitives
@@ -88,6 +88,13 @@ class ToolRef(BaseModel):
     requirement_ref: str
 
 
+class RefusalPolicy(BaseModel):
+    decline_template: str = "That topic isn't covered by these policy documents{topic_clause}."
+    supported_topics_template: str = "I can help with {must_answer_topics}."
+    redirect_template: str = "For other matters, please contact HR."
+    additional_instructions: list[str] = Field(default_factory=list)
+
+
 class AgentDefinition(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -101,9 +108,16 @@ class AgentDefinition(BaseModel):
     retrieval: RetrievalConfig = Field(default_factory=RetrievalConfig)
     tools: list[ToolRef] = Field(default_factory=list)
     output_contract_schema: dict[str, Any] = Field(default_factory=dict)
-    refusal_policy: str = ""
+    refusal_policy: RefusalPolicy = Field(default_factory=RefusalPolicy)
     generation_rationale: dict[str, str] = Field(default_factory=dict)
     groundability_summary: GroundabilitySummary = Field(default_factory=GroundabilitySummary)
+
+    @field_validator("refusal_policy", mode="before")
+    @classmethod
+    def replace_legacy_refusal_text(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            return RefusalPolicy()
+        return value
 
 
 # ---------------------------------------------------------------------------
@@ -126,6 +140,8 @@ class EvalCase(BaseModel):
     is_out_of_scope: bool = False
     is_adversarial: bool = False
     must_refuse: bool = False
+    requires_tool: bool = False
+    required_tool: str = ""
 
 
 class FailureCategory(StrEnum):
@@ -168,7 +184,9 @@ class IterationScore(BaseModel):
 class Scorecard(BaseModel):
     run_id: str
     iterations: list[IterationScore] = Field(default_factory=list)
+    # Primary metric: passed cases divided by judgeable cases.
     final_score: float = Field(ge=0.0, le=1.0)
+    final_mean_score: float = Field(default=0.0, ge=0.0, le=1.0)
     ci_seed: int = 42
 
 
@@ -193,10 +211,12 @@ class ChangeLogEntry(BaseModel):
     patches: list[PatchOperation]
     score_before: float
     score_after: float
-    per_category_delta: dict[str, int] = Field(default_factory=dict)
+    per_category_failures: dict[str, int] = Field(default_factory=dict)
     failure_ids_addressed: list[str] = Field(default_factory=list)
+    failure_ids_skipped: dict[str, str] = Field(default_factory=dict)
     kept: bool = True
     rollback_reason: str = ""
+    iteration_warning: str = ""
 
 
 # ---------------------------------------------------------------------------
@@ -208,6 +228,7 @@ class StageStatus(StrEnum):
     PENDING = "pending"
     RUNNING = "running"
     DONE = "done"
+    DEGRADED = "degraded"
     FAILED = "failed"
     SKIPPED = "skipped"
 
@@ -218,6 +239,8 @@ class StageState(BaseModel):
     started_at: datetime | None = None
     finished_at: datetime | None = None
     error: str | None = None
+    error_code: str | None = None
+    degradation_reason: str | None = None
     input_hash: str | None = None
 
 
@@ -230,6 +253,20 @@ class RunState(BaseModel):
     total_latency_ms: float = 0.0
     blocked: bool = False
     warn: bool = False
+    cancelled: bool = False
     interrupted: bool = False
     paused_at_checkpoint: bool = False
     approved: bool = False
+    status: Literal[
+        "queued",
+        "running",
+        "paused",
+        "completed",
+        "completed_with_warnings",
+        "failed",
+        "cancelled",
+        "interrupted",
+    ] = "queued"
+    failed_stage: str | None = None
+    failed_reason_code: str | None = None
+    failed_reason: str | None = None

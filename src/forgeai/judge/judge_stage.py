@@ -5,42 +5,27 @@ produces a JudgeCaseOutput list and writes judge_report.json.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
-import math
+import re
 import time
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from forgeai.core.metrics import wilson_interval
 from forgeai.judge.calibration import CalibrationReport, calibrate
 from forgeai.judge.deterministic import run_deterministic_checks
 from forgeai.judge.rubric import judge_with_rubric
 from forgeai.judge.types import JudgeCaseInput, JudgeCaseOutput, JudgeCitation
 from forgeai.llm.base import LLMClient
+from forgeai.settings import get_settings
 
 log = logging.getLogger(__name__)
 
 DET_WEIGHT = 0.60
 RUB_WEIGHT = 0.40
-
-
-def _wilson_interval(
-    successes: int, total: int, *, z: float = 1.959963984540054
-) -> tuple[float, float]:
-    """Return a two-sided Wilson score interval for a binomial pass rate."""
-    if total == 0:
-        return 0.0, 0.0
-    proportion = successes / total
-    z_squared = z * z
-    denominator = 1 + z_squared / total
-    center = (proportion + z_squared / (2 * total)) / denominator
-    margin = (
-        z
-        * math.sqrt(proportion * (1 - proportion) / total + z_squared / (4 * total * total))
-        / denominator
-    )
-    return center - margin, center + margin
 
 
 async def run_judge(
@@ -50,10 +35,13 @@ async def run_judge(
     *,
     output_dir: Path,
     use_llm_rubric: bool = True,
-    judge_model: str = "qwen2.5:7b",
+    judge_model: str | None = None,
     trace_dir: Path | None = None,
     iteration: int = 0,
     ci_seed: int = 42,
+    max_concurrency: int | None = None,
+    judge_positions: int = 2,
+    skip_deterministic_refusals: bool = True,
 ) -> tuple[list[JudgeCaseOutput], CalibrationReport]:
     """
     Run the full judge pipeline.
@@ -62,6 +50,15 @@ async def run_judge(
         (list[JudgeCaseOutput], CalibrationReport)
     """
     output_dir.mkdir(parents=True, exist_ok=True)
+    selected_judge_model = judge_model or get_settings().role_config("judge").model
+    selected_max_concurrency = (
+        max_concurrency if max_concurrency is not None else get_settings().model_call_concurrency
+    )
+    if selected_max_concurrency < 1:
+        raise ValueError("Judge concurrency must be at least one.")
+    if judge_positions not in (1, 2):
+        raise ValueError("Judge positions must be one or two.")
+    rubric_semaphore = asyncio.Semaphore(selected_max_concurrency)
     started_at = time.time()
     started_clock = time.perf_counter()
     if trace_dir is not None:
@@ -72,110 +69,124 @@ async def run_judge(
                     {
                         "timestamp": started_at,
                         "event": "stage_started",
+                        "role": "judge",
                         "data": {"stage": "judge", "iteration": iteration},
                     }
                 )
                 + "\n"
             )
 
-    case_ids: list[str] = []
-    det_scores: list[float] = []
-    rub_scores: list[float] = []
-    final_scores: list[float] = []
-    outputs: list[JudgeCaseOutput] = []
-    judge_unavailable_count = 0
-
-    for case in cases:
+    async def evaluate_case(case: JudgeCaseInput) -> JudgeCaseOutput:
         cid = case.case_id
         cits = citations_per_case.get(cid, [])
 
         det_score, checks = run_deterministic_checks(case, cits)
+        refusal_check = next(
+            (check for check in checks if check.name == "refusal_correctness"),
+            None,
+        )
+        answer = case.actual_answer.strip()
+        refusal_specific = case.out_of_scope or case.is_adversarial
+        clear_refusal = (
+            skip_deterministic_refusals
+            and refusal_specific
+            and not case.citation_indices
+            and refusal_check is not None
+            and refusal_check.passed
+            and len(answer.split()) <= 30
+            and len(re.findall(r"[.!?](?:\s|$)", answer)) <= 2
+            and not re.search(r"\d", answer)
+        )
 
-        if use_llm_rubric and not case.expected_answer and case.out_of_scope:
+        if refusal_specific:
             rub_score = det_score
-            rub_meta = {"reason": "deterministic_refusal_no_reference"}
+            rub_meta = {
+                "reason": "deterministic_refusal_specific",
+                "rubric_skipped": True,
+            }
+        elif clear_refusal:
+            rub_score = det_score
+            rub_meta = {"reason": "deterministic_clear_refusal", "rubric_skipped": True}
         elif use_llm_rubric:
-            rub_score, rub_meta = await judge_with_rubric(
-                case,
-                llm,
-                model=judge_model,
-                run_dir=trace_dir or output_dir,
-            )
+            async with rubric_semaphore:
+                rub_score, rub_meta = await judge_with_rubric(
+                    case,
+                    llm,
+                    model=selected_judge_model,
+                    run_dir=trace_dir or output_dir,
+                    iteration=iteration,
+                    positions=judge_positions,
+                )
         else:
             rub_score = det_score
             rub_meta = {"reason": "rubric_disabled"}
 
         is_unavailable = bool(rub_meta.get("judge_unavailable"))
         if is_unavailable:
-            judge_unavailable_count += 1
-            outputs.append(
-                JudgeCaseOutput(
-                    case_id=cid,
-                    det_score=det_score,
-                    rub_score=None,
-                    final_score=None,
-                    checks=[
-                        {
-                            "name": c.name,
-                            "passed": c.passed,
-                            "score": c.score,
-                            "reason": c.reason,
-                        }
-                        for c in checks
-                    ],
-                    rubric_meta=rub_meta,
-                    judge_unavailable=True,
-                )
-            )
             log.warning("Case %s marked judge_unavailable — excluded from score.", cid)
-            continue
-
-        final = DET_WEIGHT * det_score + RUB_WEIGHT * rub_score
-
-        case_ids.append(cid)
-        det_scores.append(det_score)
-        rub_scores.append(rub_score)
-        final_scores.append(final)
-        refusal_correct = case.out_of_scope and any(
-            check.name == "refusal_correctness" and check.passed for check in checks
-        )
-
-        outputs.append(
-            JudgeCaseOutput(
+            return JudgeCaseOutput(
                 case_id=cid,
                 det_score=det_score,
-                rub_score=rub_score,
-                final_score=final,
+                rub_score=None,
+                final_score=None,
                 checks=[
                     {
                         "name": c.name,
                         "passed": c.passed,
                         "score": c.score,
                         "reason": c.reason,
+                        "details": c.details,
                     }
                     for c in checks
                 ],
                 rubric_meta=rub_meta,
-                passed=refusal_correct
-                or (
-                    final >= 0.70
-                    and all(check.passed for check in checks if check.name == "refusal_correctness")
-                ),
-                judge_unavailable=False,
+                judge_unavailable=True,
             )
-        )
-        log.info("Judged %s → det=%.3f rub=%.3f final=%.3f", cid, det_score, rub_score, final)
 
-    n = len(final_scores)
-    mean_score = sum(final_scores) / n if n else 0.0
+        final = DET_WEIGHT * det_score + RUB_WEIGHT * rub_score
+        deterministic_gates_pass = all(check.passed for check in checks)
+
+        log.info("Judged %s → det=%.3f rub=%.3f final=%.3f", cid, det_score, rub_score, final)
+        return JudgeCaseOutput(
+            case_id=cid,
+            det_score=det_score,
+            rub_score=rub_score,
+            final_score=final,
+            checks=[
+                {
+                    "name": c.name,
+                    "passed": c.passed,
+                    "score": c.score,
+                    "reason": c.reason,
+                    "details": c.details,
+                }
+                for c in checks
+            ],
+            rubric_meta=rub_meta,
+            passed=deterministic_gates_pass and final >= 0.70,
+            judge_unavailable=False,
+        )
+
+    outputs = list(await asyncio.gather(*(evaluate_case(case) for case in cases)))
+    scored_outputs = [output for output in outputs if not output.judge_unavailable]
+    case_ids = [output.case_id for output in scored_outputs]
+    det_scores = [output.det_score for output in scored_outputs]
+    rub_scores = [output.rub_score for output in scored_outputs if output.rub_score is not None]
+    final_scores = [
+        output.final_score for output in scored_outputs if output.final_score is not None
+    ]
+    judge_unavailable_count = len(outputs) - len(scored_outputs)
+
+    n_cases = len(final_scores)
+    mean_score = sum(final_scores) / n_cases if n_cases else 0.0
     passing_outputs = [
         output
         for output in outputs
         if not output.judge_unavailable and output.passed and output.final_score is not None
     ]
-    pass_count = len(passing_outputs)
-    pass_rate = pass_count / n if n else 0.0
-    ci_lo, ci_hi = _wilson_interval(pass_count, n)
+    n_passed = len(passing_outputs)
+    pass_rate = n_passed / n_cases if n_cases else 0.0
+    ci_lo, ci_hi = wilson_interval(n_passed, n_cases)
 
     calib = calibrate(case_ids, det_scores, rub_scores)
     prompt_token_total = sum(int(output.rubric_meta.get("prompt_tokens", 0)) for output in outputs)
@@ -185,18 +196,29 @@ async def run_judge(
 
     report: dict[str, Any] = {
         "summary": {
-            "n": n,
-            "mean_score": mean_score,
             "pass_rate": pass_rate,
             "pass_rate_ci_low": ci_lo,
             "pass_rate_ci_high": ci_hi,
+            "n_cases": n_cases,
+            "n_passed": n_passed,
+            "mean_score": mean_score,
+            "n": n_cases,
             "ci_method": "wilson",
             "ci_seed": ci_seed,
-            "passed": pass_count,
-            "failed": n - pass_count,
+            "passed": n_passed,
+            "failed": n_cases - n_passed,
             "judge_unavailable_count": judge_unavailable_count,
             "prompt_tokens": prompt_token_total,
             "completion_tokens": completion_token_total,
+            "rubric_skipped_count": sum(
+                bool(output.rubric_meta.get("rubric_skipped")) for output in outputs
+            ),
+            "judge_positions": judge_positions,
+            "passed_formula": (
+                "all deterministic gates pass AND final_score >= 0.70; "
+                "refusal-specific cases require a refusal, no citations or tool calls, "
+                "no unsupported claims, and at most 30 words"
+            ),
         },
         "calibration": {
             "pearson_r": calib.pearson_r,
@@ -236,13 +258,14 @@ async def run_judge(
                     {
                         "timestamp": time.time(),
                         "event": "stage_done",
+                        "role": "judge",
                         "data": {
                             "stage": "judge",
                             "iteration": iteration,
                             "duration_ms": (time.perf_counter() - started_clock) * 1000,
                             "prompt_tokens": prompt_token_total,
                             "completion_tokens": completion_token_total,
-                            "cases_scored": n,
+                            "cases_scored": n_cases,
                             "judge_unavailable_count": judge_unavailable_count,
                         },
                     }

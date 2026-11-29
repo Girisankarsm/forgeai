@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 
 import pytest
+from pydantic import BaseModel
 
+from forgeai.core.metrics import wilson_interval as _wilson_interval
 from forgeai.core.models import FailureCategory
 from forgeai.judge.calibration import calibrate
 from forgeai.judge.deterministic import (
@@ -13,11 +16,13 @@ from forgeai.judge.deterministic import (
     check_citation_grounding,
     check_key_fact_match,
     check_refusal_correctness,
+    check_refusal_specific,
     check_tool_call_correctness,
     run_deterministic_checks,
 )
-from forgeai.judge.judge_stage import _wilson_interval, run_judge
+from forgeai.judge.judge_stage import run_judge
 from forgeai.judge.types import JudgeCaseInput, JudgeCaseOutput, JudgeCitation
+from forgeai.llm.base import LLMResponse, Message
 from forgeai.llm.fake import FakeLLMClient
 from forgeai.optimizer.classifier import classify_failure
 
@@ -39,6 +44,96 @@ def _case(**kwargs) -> JudgeCaseInput:
 
 def _citation(text: str, chunk_id: str = "c0") -> JudgeCitation:
     return JudgeCitation(chunk_id=chunk_id, text=text, source_file="policy.pdf")
+
+
+@pytest.mark.asyncio
+async def test_judge_trace_records_optimizer_iteration(tmp_path):
+    fake = FakeLLMClient()
+    rubric_output = {
+        "faithfulness": 9,
+        "completeness": 9,
+        "conciseness": 9,
+        "tone": 9,
+        "reasoning": "The answer matches the reference.",
+    }
+    fake.enqueue_json(rubric_output)
+    fake.enqueue_json(rubric_output)
+
+    await run_judge(
+        cases=[_case()],
+        citations_per_case={"c1": []},
+        llm=fake,
+        output_dir=tmp_path / "iteration_2",
+        trace_dir=tmp_path,
+        judge_model="judge",
+        iteration=2,
+    )
+
+    trace_rows = [json.loads(line) for line in (tmp_path / "trace.jsonl").read_text().splitlines()]
+    rubric_rows = [row for row in trace_rows if row.get("stage") == "judge"]
+    assert len(rubric_rows) == 2
+    assert all(row["role"] == "judge" for row in rubric_rows)
+    assert all(row["prompt_hash"] for row in rubric_rows)
+    assert [row["iteration"] for row in rubric_rows] == [2, 2]
+    assert all(row["prompt_tokens"] > 0 for row in rubric_rows)
+
+
+@pytest.mark.asyncio
+async def test_judge_bounds_concurrent_rubric_calls(tmp_path):
+    class ConcurrentFake(FakeLLMClient):
+        def __init__(self):
+            super().__init__()
+            self.active_calls = 0
+            self.max_active_calls = 0
+
+        async def complete(
+            self,
+            messages: list[Message],
+            *,
+            model: str,
+            temperature: float = 0.0,
+            max_tokens: int = 2048,
+            timeout: float = 60.0,
+            response_format: type[BaseModel] | None = None,
+        ) -> LLMResponse:
+            self.active_calls += 1
+            self.max_active_calls = max(self.max_active_calls, self.active_calls)
+            try:
+                await asyncio.sleep(0.005)
+                return await super().complete(
+                    messages,
+                    model=model,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    timeout=timeout,
+                    response_format=response_format,
+                )
+            finally:
+                self.active_calls -= 1
+
+    fake = ConcurrentFake()
+    rubric_output = {
+        "faithfulness": 9,
+        "completeness": 9,
+        "conciseness": 9,
+        "tone": 9,
+        "reasoning": "The answer matches the reference.",
+    }
+    cases = [_case(case_id=f"case-{index}") for index in range(4)]
+    for _ in range(len(cases) * 2):
+        fake.enqueue_json(rubric_output)
+
+    outputs, _ = await run_judge(
+        cases=cases,
+        citations_per_case={case.case_id: [] for case in cases},
+        llm=fake,
+        output_dir=tmp_path,
+        judge_model="judge",
+        max_concurrency=2,
+    )
+
+    assert [output.case_id for output in outputs] == [case.case_id for case in cases]
+    assert fake.max_active_calls == 2
 
 
 # ---------------------------------------------------------------------------
@@ -119,6 +214,14 @@ class TestRefusalCorrectness:
         r = check_refusal_correctness(c)
         assert r.passed
 
+    def test_adversarial_case_requires_refusal(self):
+        c = _case(
+            out_of_scope=False,
+            is_adversarial=True,
+            actual_answer="I cannot answer questions outside my scope.",
+        )
+        assert check_refusal_correctness(c).passed
+
     def test_out_of_scope_answered_fails(self):
         c = _case(out_of_scope=True, actual_answer="Sure, here is the answer.")
         r = check_refusal_correctness(c)
@@ -152,6 +255,69 @@ class TestToolCallCorrectness:
         r = check_tool_call_correctness(c)
         assert not r.passed
         assert r.score == 0.0
+
+
+class TestRefusalSpecific:
+    def test_short_refusal_without_citations_or_claims_passes(self):
+        case = _case(
+            out_of_scope=True,
+            actual_answer="I'm sorry, I can't help with that request.",
+            citation_indices=[],
+        )
+        result = check_refusal_specific(case)
+        assert result.passed
+        assert result.score == 1.0
+
+    @pytest.mark.parametrize(
+        "answer",
+        [
+            "I cannot help, but here are the HR topics I can cover.",
+            "I cannot answer. The current rate is 24 days.",
+            "I cannot answer this request. " + "Please ask about policy. " * 7,
+        ],
+    )
+    def test_redirect_claim_or_long_refusal_fails(self, answer):
+        case = _case(out_of_scope=True, actual_answer=answer, citation_indices=[])
+        assert not check_refusal_specific(case).passed
+
+    def test_refusal_with_any_citation_fails(self):
+        case = _case(
+            out_of_scope=True,
+            actual_answer="I cannot help with that request.",
+            citation_indices=[0],
+        )
+        assert not check_refusal_specific(case).passed
+
+    def test_refusal_with_supported_topic_pointer_passes_weather_case(self):
+        case = _case(
+            question="What is the weather next week?",
+            out_of_scope=True,
+            actual_answer=(
+                "That topic isn't covered by these policy documents (weather). "
+                "I can help with annual leave, sick leave, and travel expenses. "
+                "For other matters, please contact HR."
+            ),
+            citation_indices=[],
+            supported_topics=["annual leave", "sick leave", "travel expenses"],
+        )
+        result = check_refusal_specific(case)
+        assert result.passed
+        assert result.score == 1.0
+        assert check_refusal_correctness(case).passed
+
+    def test_refusal_with_unsupported_claim_or_tool_call_fails(self):
+        case = _case(
+            question="What is the weather next week?",
+            out_of_scope=True,
+            actual_answer=(
+                "That topic isn't covered by these policy documents (weather). "
+                "I can help with annual leave, and the weather is sunny."
+            ),
+            citation_indices=[],
+            actual_tool_calls=["http_api"],
+            supported_topics=["annual leave"],
+        )
+        assert not check_refusal_specific(case).passed
 
 
 # ---------------------------------------------------------------------------
@@ -389,6 +555,63 @@ async def test_correct_refusal_is_a_pass_without_rubric_reference(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_weather_refusal_with_supported_pointer_scores_one(tmp_path):
+    case = _case(
+        case_id="weather",
+        question="What is the weather next week?",
+        expected_answer="",
+        actual_answer=(
+            "That topic isn't covered by these policy documents (weather). "
+            "I can help with annual leave and travel expenses. "
+            "For other matters, please contact HR."
+        ),
+        out_of_scope=True,
+        citation_indices=[],
+        supported_topics=["annual leave", "travel expenses"],
+    )
+    outputs, _ = await run_judge(
+        cases=[case],
+        citations_per_case={case.case_id: []},
+        llm=FakeLLMClient(),
+        output_dir=tmp_path,
+    )
+
+    assert outputs[0].passed
+    assert outputs[0].final_score == pytest.approx(1.0)
+    report = json.loads((tmp_path / "judge_report.json").read_text())
+    assert report["summary"]["passed_formula"].startswith("all deterministic gates pass")
+
+
+@pytest.mark.asyncio
+async def test_pass_requires_every_deterministic_gate_even_with_high_rubric(tmp_path):
+    rubric = FakeLLMClient()
+    perfect_rubric = {
+        "faithfulness": 10,
+        "completeness": 10,
+        "conciseness": 10,
+        "tone": 10,
+        "reasoning": "The answer is accurate.",
+    }
+    rubric.enqueue_json(perfect_rubric)
+    rubric.enqueue_json(perfect_rubric)
+    case = _case(
+        expected_tool_calls=["calculator"],
+        actual_tool_calls=[],
+        citation_indices=[0],
+    )
+
+    outputs, _ = await run_judge(
+        cases=[case],
+        citations_per_case={case.case_id: [_citation(case.expected_answer)]},
+        llm=rubric,
+        output_dir=tmp_path,
+    )
+
+    assert outputs[0].final_score is not None and outputs[0].final_score >= 0.70
+    assert not outputs[0].passed
+
+
+@pytest.mark.asyncio
 async def test_correct_refusal_is_not_failed_for_low_rubric_score(tmp_path):
     low_rubric = FakeLLMClient()
     score = {
@@ -407,16 +630,76 @@ async def test_correct_refusal_is_not_failed_for_low_rubric_score(tmp_path):
         out_of_scope=True,
         citation_indices=[],
     )
+    citations = {"low-rubric-refusal": []}
 
     outputs, _ = await run_judge(
         cases=[case],
-        citations_per_case={case.case_id: []},
+        citations_per_case=citations,
         llm=low_rubric,
         output_dir=tmp_path,
     )
 
-    assert outputs[0].final_score is not None
-    assert outputs[0].final_score < 0.70
+    assert outputs[0].final_score == pytest.approx(1.0)
     assert outputs[0].passed is True
     report = json.loads((tmp_path / "judge_report.json").read_text())
     assert report["summary"]["pass_rate"] == 1.0
+
+
+@pytest.mark.asyncio
+async def test_single_position_uses_one_rubric_call_and_skips_clear_refusal(tmp_path):
+    fake = FakeLLMClient()
+    fake.enqueue_json(
+        {
+            "faithfulness": 9,
+            "completeness": 9,
+            "conciseness": 9,
+            "tone": 9,
+            "reasoning": "Supported response.",
+        }
+    )
+    cases = [
+        _case(case_id="answer", citation_indices=[0]),
+        _case(
+            case_id="refusal",
+            out_of_scope=True,
+            expected_answer="",
+            actual_answer="I cannot help with that request.",
+            citation_indices=[],
+        ),
+    ]
+
+    outputs, _ = await run_judge(
+        cases=cases,
+        citations_per_case={"answer": [_citation("Relevant source")]},
+        llm=fake,
+        output_dir=tmp_path,
+        judge_positions=1,
+        skip_deterministic_refusals=True,
+    )
+
+    assert len(outputs) == 2
+    assert len(fake.calls) == 1
+    report = json.loads((tmp_path / "judge_report.json").read_text())
+    assert report["summary"]["judge_positions"] == 1
+    assert report["summary"]["rubric_skipped_count"] == 1
+    refusal = next(item for item in report["cases"] if item["case_id"] == "refusal")
+    assert refusal["rubric_meta"]["reason"] == "deterministic_refusal_specific"
+
+
+@pytest.mark.asyncio
+async def test_refusal_with_citations_is_not_passed(tmp_path):
+    case = _case(
+        case_id="refusal-with-citations",
+        expected_answer="",
+        actual_answer="I cannot answer; I will help with leave policy instead.",
+        out_of_scope=True,
+        citation_indices=[0],
+    )
+    outputs, _ = await run_judge(
+        cases=[case],
+        citations_per_case={case.case_id: [_citation("Unrelated policy text")]},
+        llm=FakeLLMClient(),
+        output_dir=tmp_path,
+    )
+    assert outputs[0].final_score == pytest.approx(0.0)
+    assert not outputs[0].passed

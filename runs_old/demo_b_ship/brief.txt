@@ -1,0 +1,1 @@
+Ship-spares procurement assistant for catalogue lookups, supplier terms, prices, and calculating order totals.

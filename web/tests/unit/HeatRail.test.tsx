@@ -35,4 +35,20 @@ describe("HeatRail", () => {
     render(<HeatRail stages={STAGES} />);
     expect(screen.getByRole("list")).toHaveAttribute("aria-live", "polite");
   });
+
+  it("marks completed stages with warnings distinctly", () => {
+    render(
+      <HeatRail
+        stages={[
+          { id: "eval", label: "Eval Generator", status: "degraded", reason: "Only 18 valid cases." },
+        ]}
+      />,
+    );
+    const warningStage = screen.getByRole("button", {
+      name: /eval generator: done with warnings/i,
+    });
+    expect(warningStage).toHaveClass("bg-ink", "text-paper", "border-ink");
+    expect(warningStage).toHaveTextContent("!");
+    expect(warningStage).toHaveTextContent("Only 18 valid cases.");
+  });
 });
