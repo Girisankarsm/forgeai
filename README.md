@@ -81,27 +81,6 @@ chunks, dense embeddings and lexical retrieval.
 Architecture:
 [diagram](docs/architecture.svg) · [documentation](docs/ARCHITECTURE.md)
 
-## Known Limitations
-
-- Eval quotas were missed in both committed demos: ambiguous, two-document and
-  edge-case coverage is incomplete.
-- No demo shows a measured optimizer repair improvement.
-- Demo B judge agreement is low (0.236), so its 85% pass rate is uncertain.
-- Demo A and Demo B predate the latest judge, optimizer, refusal-template and
-  metric changes.
-- In the last full Vitest run, 72 frontend tests passed and one failed.
-- Token-budget enforcement is implemented, but it is not demonstrated in the
-  demos, and a single model call can exceed the remaining budget.
-- The app is not hosted; it is designed to run locally.
-- Demo B is a secondary/earlier-version run.
-- One seeded-defect run demonstrates patch rollback and failure classification,
-  not repair.
-- Demo citation lists can include retrieved chunks that were not used by the
-  answer.
-- Intake demos used `--auto`, so they record assumptions rather than a full
-  interactive transcript.
-
-
 ## Repository Layout
 
 ```text
